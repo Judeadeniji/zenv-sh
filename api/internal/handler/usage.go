@@ -145,7 +145,7 @@ type RecordOpsRequest struct {
 //	@Param			body	body	RecordOpsRequest	true	"Number of operations"
 //	@Success		200		{object}	map[string]string
 //	@Failure		401		{object}	ErrorResponse
-//	@Router			/usage/ops [post]
+//	@Router			/sdk/usage/ops [post]
 func (h *UsageHandler) RecordOps(w http.ResponseWriter, r *http.Request) {
 	info := middleware.GetTokenInfo(r.Context())
 	if info == nil {

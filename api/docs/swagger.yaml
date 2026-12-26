@@ -2694,6 +2694,35 @@ paths:
       summary: Create service token (SDK)
       tags:
       - sdk
+  /sdk/usage/ops:
+    post:
+      consumes:
+      - application/json
+      description: Increments a per-project encrypted-op counter. Called by SDK/CLI
+        after local encrypt/decrypt operations.
+      parameters:
+      - description: Number of operations
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api_internal_handler.RecordOpsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+      summary: Record client-side crypto ops
+      tags:
+      - usage
   /sdk/vault:
     get:
       description: Returns the token creator's vault crypto material for client-side
@@ -3346,35 +3375,6 @@ paths:
       security:
       - SessionAuth: []
       summary: Drain usage counters
-      tags:
-      - usage
-  /usage/ops:
-    post:
-      consumes:
-      - application/json
-      description: Increments a per-project encrypted-op counter. Called by SDK/CLI
-        after local encrypt/decrypt operations.
-      parameters:
-      - description: Number of operations
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/api_internal_handler.RecordOpsRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/api_internal_handler.ErrorResponse'
-      summary: Record client-side crypto ops
       tags:
       - usage
   /users/public-key:

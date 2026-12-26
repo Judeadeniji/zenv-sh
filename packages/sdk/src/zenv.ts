@@ -446,7 +446,7 @@ export class ZEnv<S extends Record<string, unknown> = Record<string, unknown>> {
 	 */
 	async recordOps(ops: number): Promise<void> {
 		try {
-			await this.client.POST("/usage/ops", {
+			await this.client.POST("/sdk/usage/ops", {
 				body: { ops },
 			})
 		} catch {

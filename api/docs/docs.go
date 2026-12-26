@@ -2885,6 +2885,49 @@ const docTemplate = `{
                 }
             }
         },
+        "/sdk/usage/ops": {
+            "post": {
+                "description": "Increments a per-project encrypted-op counter. Called by SDK/CLI after local encrypt/decrypt operations.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "usage"
+                ],
+                "summary": "Record client-side crypto ops",
+                "parameters": [
+                    {
+                        "description": "Number of operations",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.RecordOpsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/sdk/vault": {
             "get": {
                 "security": [
@@ -3849,49 +3892,6 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/usage/ops": {
-            "post": {
-                "description": "Increments a per-project encrypted-op counter. Called by SDK/CLI after local encrypt/decrypt operations.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "usage"
-                ],
-                "summary": "Record client-side crypto ops",
-                "parameters": [
-                    {
-                        "description": "Number of operations",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/api_internal_handler.RecordOpsRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/api_internal_handler.ErrorResponse"
                         }
