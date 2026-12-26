@@ -382,6 +382,27 @@ export class ZEnv<S extends Record<string, unknown> = Record<string, unknown>> {
 		}
 	}
 
+	/**
+	 * Encrypt arbitrary data (string or JSON-serializable object) with the
+	 * project DEK. Returns base64-encoded ciphertext and nonce. Never touches
+	 * the server — pure client-side crypto.
+	 */
+	async encrypt(data: unknown): Promise<{ ciphertext: string; nonce: string }> {
+		const { dek } = await this.initCrypto()
+		const plaintext = textEncoder.encode(JSON.stringify(data))
+		const { ciphertext, nonce } = await encrypt(plaintext, dek)
+		return { ciphertext: bytesToBase64(ciphertext), nonce: bytesToBase64(nonce) }
+	}
+
+	/**
+	 * Decrypt data previously produced by `encrypt()`. Returns the parsed value.
+	 */
+	async decrypt(ciphertext: string, nonce: string): Promise<unknown> {
+		const { dek } = await this.initCrypto()
+		const plaintext = await decrypt(base64ToBytes(ciphertext), base64ToBytes(nonce), dek)
+		return JSON.parse(textDecoder.decode(plaintext))
+	}
+
 	/** Delete a secret from the vault. */
 	async delete(name: string): Promise<void> {
 		const { hmacKey } = await this.initCrypto()

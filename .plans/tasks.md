@@ -36,7 +36,7 @@
 
 - [ ] New API routes: /v1/encrypt, /v1/decrypt, /v1/vaults
 - [ ] Usage metering middleware
-- [ ] SDK methods: zenv.encrypt(data), zenv.decrypt(ciphertext)
+- [x] SDK methods: zenv.encrypt(data), zenv.decrypt(ciphertext)
 - [ ] Encryption API docs
 
 ### Docs site
