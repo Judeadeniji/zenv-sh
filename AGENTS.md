@@ -10,9 +10,9 @@ zEnv — zero-knowledge secret manager. All encryption/decryption happens client
 - `api/` — Go HTTP API server (Chi). Stores and retrieves ciphertext. Never decrypts.
 - `cli/` — Go CLI (Cobra). Uses Amnesia natively for client-side crypto.
 - `packages/amnesia/` — Pure TypeScript reimplementation of Amnesia (Web Crypto API + hash-wasm + @noble/curves). Must produce byte-identical output to Go Amnesia — parity enforced via shared test vectors in CI.
-- `packages/sdk/` — @zenv-sh/sdk (future). Thin wrapper: API calls + schema validation + packages/amnesia for crypto.
-- `packages/vite-plugin/` — @zenv-sh/vite-plugin (future).
-- `apps/` — TanStack Start dashboards (future).
+- `packages/sdk/` — @zenv-sh/sdk. Thin wrapper: API calls + schema validation + packages/amnesia for crypto.
+- `packages/vite-plugin/` — @zenv-sh/vite-plugin (in progress).
+- `apps/` — identity (auth server), dashboard (TanStack Start), docs (Astro).
 
 Three separate Go modules wired via `go.work`. Build all with:
 ```

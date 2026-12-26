@@ -20,7 +20,7 @@ The server is a ciphertext warehouse.
 | Auth server     | ✅ Complete — dev auth only, OAuth not yet wired    |
 | CLI             | ✅ Complete                                         |
 | SDK             | ✅ Complete                                         |
-| Dashboard       | 🚧 In progress                                      |
+| Dashboard       | ✅ Complete                                         |
 | Docs site       | 🚧 In progress                                      |
 | Security audit  | ❌ Not done — do not use for real secrets           |
 | Kubernetes Operator | ✅ [View Repository](https://github.com/Judeadeniji/zenv-k8s-operator) |
@@ -58,10 +58,12 @@ Go monorepo (go.work)
 TypeScript packages (pnpm workspaces)
 ├── packages/amnesia/     Pure TS reimplementation — byte-identical to Go, cross-language parity enforced
 ├── packages/sdk/         @zenv-sh/sdk — typed API client + schema validation, zero crypto logic
-└── apps/
-    ├── auth/             Identity layer (TS) — handles authn for both the API and dashboard
-    ├── web/              TanStack Start dashboard — manage projects, environments, and secrets
-    └── docs/             Documentation site (Astro)
+├── packages/vite-plugin/ @zenv-sh/vite-plugin — build-time secret injection (in progress)
+├── apps/
+│   ├── identity/         Identity server (TS) — authn for both the API and dashboard
+│   ├── dashboard/        TanStack Start dashboard — manage projects, environments, and secrets
+│   └── docs/             Documentation site (Astro)
+└── npm-cli/              npm wrapper for the Go CLI binary
 ```
 
 ## Quick Start
@@ -206,4 +208,7 @@ make smoke          # Run smoke tests against live API
 
 ## License
 
-Proprietary. See LICENSE for details.
+Dual-licensed. See LICENSE for the full mapping.
+
+- **AGPL-3.0** — `api/`, `apps/identity/`, `apps/dashboard/` (core API, auth server, dashboard)
+- **MIT** — everything else (`amnesia/`, `cli/`, `packages/`, `apps/docs/`, `sdk-go/`)
