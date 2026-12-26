@@ -34,15 +34,15 @@
 
 ### Encryption API
 
-- [ ] New API routes: /v1/encrypt, /v1/decrypt, /v1/vaults
-- [ ] Usage metering middleware
+- [x] New API routes: /v1/encrypt, /v1/decrypt, /v1/vaults — N/A (client-side via SDK; projects serve as vaults)
+- [ ] Usage metering middleware (deferred to billing phase)
 - [x] SDK methods: zenv.encrypt(data), zenv.decrypt(ciphertext)
-- [ ] Encryption API docs
+- [ ] Encryption API docs (SDK encrypt/decrypt)
 
 ### Docs site
 
 - [ ] Deploy to Cloudflare Pages
-- [ ] Encryption API docs (after API is built)
+- [ ] Encryption API docs (SDK encrypt/decrypt) (after API is built)
 
 ### @zenv-sh/vite-plugin — build-time injection (Phase 2)
 
