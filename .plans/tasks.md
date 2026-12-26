@@ -5,7 +5,7 @@
 ### Fixes + Polish
 
 - [x] Audit log query — resolved by avoiding JOIN (BatchByIDs user lookup) (no uuid=text mismatch)
-- [ ] Argon2id in Web Worker — prevent UI freeze during unlock on slow pins
+- [x] Argon2id in Web Worker — prevent UI freeze during unlock on slow pins
 - [x] Auth pages protected from authenticated users (redirect handled in `_auth` beforeLoad)
 - [ ] Blob encryption — encrypt arbitrary payloads (files, notes, cards) per the plan doc
 - [ ] Service token key grants: TODO — tie `project_key_grants` to org (not user) so tokens work regardless of which org member created them; requires org keypairs
