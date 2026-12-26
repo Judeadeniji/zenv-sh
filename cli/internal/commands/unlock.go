@@ -8,8 +8,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Judeadeniji/zenv-sh/amnesia"
-	"github.com/Judeadeniji/zenv-sh/sdk-go/client"
 	"github.com/Judeadeniji/zenv-sh/cli/internal/config"
+	"github.com/Judeadeniji/zenv-sh/sdk-go/client"
 )
 
 // gcmNonceSize is the AES-GCM nonce length prepended to all wrapped blobs.
@@ -111,14 +111,9 @@ func deriveProjectKey(apiClient *client.Client) error {
 		return fmt.Errorf("fetch key grant: %w", err)
 	}
 
-	wrappedProjectVaultKey, err := base64.StdEncoding.DecodeString(grant.WrappedProjectVaultKey)
+	projectVaultKeyBytes, err := unwrapGrantedProjectVaultKey(grant, privateKey)
 	if err != nil {
-		return fmt.Errorf("decode wrapped_project_vault_key: %w", err)
-	}
-
-	projectVaultKeyBytes, err := amnesia.UnwrapWithPrivateKey(wrappedProjectVaultKey, privateKey)
-	if err != nil {
-		return fmt.Errorf("unwrap project vault key: %w", err)
+		return err
 	}
 
 	// config.SetForProject requires a string — this conversion is an acknowledged
@@ -146,4 +141,42 @@ func deriveProjectKey(apiClient *client.Client) error {
 	fmt.Fprintln(os.Stderr, "To store one key globally (all projects — not recommended):")
 	fmt.Fprintln(os.Stderr, "  zenv config set --global project_key <key>")
 	return nil
+}
+
+// unwrapGrantedProjectVaultKey unwraps the Project Vault Key from a key grant.
+// Org-scoped grants wrap the Project Vault Key with the organization public
+// key; the caller's wrapped organization private key is unwrapped first with
+// the personal private key, then used to unwrap the Project Vault Key.
+func unwrapGrantedProjectVaultKey(grant *client.KeyGrantResponse, privateKey []byte) ([]byte, error) {
+	wrappedProjectVaultKey, err := base64.StdEncoding.DecodeString(grant.WrappedProjectVaultKey)
+	if err != nil {
+		return nil, fmt.Errorf("decode wrapped_project_vault_key: %w", err)
+	}
+
+	if grant.Scope == "org" {
+		if grant.WrappedOrgPrivateKey == "" {
+			return nil, fmt.Errorf("unwrap project vault key: org-scoped grant is missing wrapped_org_private_key")
+		}
+		wrappedOrgPrivateKey, err := base64.StdEncoding.DecodeString(grant.WrappedOrgPrivateKey)
+		if err != nil {
+			return nil, fmt.Errorf("decode wrapped_org_private_key: %w", err)
+		}
+		orgPrivateKey, err := amnesia.UnwrapWithPrivateKey(wrappedOrgPrivateKey, privateKey)
+		if err != nil {
+			return nil, fmt.Errorf("unwrap organization private key: %w", err)
+		}
+		defer zeroBytes(orgPrivateKey)
+
+		projectVaultKeyBytes, err := amnesia.UnwrapWithPrivateKey(wrappedProjectVaultKey, orgPrivateKey)
+		if err != nil {
+			return nil, fmt.Errorf("unwrap project vault key: %w", err)
+		}
+		return projectVaultKeyBytes, nil
+	}
+
+	projectVaultKeyBytes, err := amnesia.UnwrapWithPrivateKey(wrappedProjectVaultKey, privateKey)
+	if err != nil {
+		return nil, fmt.Errorf("unwrap project vault key: %w", err)
+	}
+	return projectVaultKeyBytes, nil
 }

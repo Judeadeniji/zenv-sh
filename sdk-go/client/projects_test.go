@@ -232,7 +232,12 @@ func TestClient_GetKeyGrant(t *testing.T) {
 		if r.Method != "GET" {
 			t.Errorf("Expected GET, got %s", r.Method)
 		}
-		json.NewEncoder(w).Encode(KeyGrantResponse{WrappedProjectVaultKey: "encryptedvaultkey"})
+		json.NewEncoder(w).Encode(KeyGrantResponse{
+			WrappedProjectVaultKey: "encryptedvaultkey",
+			Scope:                  "org",
+			OrgID:                  "org_1",
+			WrappedOrgPrivateKey:   "wrappedorgprivatekey",
+		})
 	})
 
 	server := httptest.NewServer(mux)
@@ -245,6 +250,9 @@ func TestClient_GetKeyGrant(t *testing.T) {
 	}
 	if kg.WrappedProjectVaultKey != "encryptedvaultkey" {
 		t.Errorf("Expected encryptedvaultkey, got %s", kg.WrappedProjectVaultKey)
+	}
+	if kg.Scope != "org" || kg.OrgID != "org_1" || kg.WrappedOrgPrivateKey != "wrappedorgprivatekey" {
+		t.Errorf("Expected org grant fields, got %+v", kg)
 	}
 }
 

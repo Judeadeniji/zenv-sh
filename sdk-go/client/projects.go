@@ -9,9 +9,9 @@ import (
 // --- Projects Types ---
 
 type ProjectCrypto struct {
-	ProjectSalt       string `json:"project_salt"`              // base64
-	WrappedProjectDEK string `json:"wrapped_project_dek"`       // base64
-	VaultKeyType      string `json:"vault_key_type,omitempty"`  // "pin" or "passphrase"
+	ProjectSalt       string `json:"project_salt"`             // base64
+	WrappedProjectDEK string `json:"wrapped_project_dek"`      // base64
+	VaultKeyType      string `json:"vault_key_type,omitempty"` // "pin" or "passphrase"
 }
 
 type ProjectResponse struct {
@@ -27,6 +27,9 @@ type CreateProjectRequest struct {
 	ProjectSalt            string `json:"project_salt"`
 	WrappedProjectDEK      string `json:"wrapped_project_dek"`
 	WrappedProjectVaultKey string `json:"wrapped_project_vault_key"`
+	// GrantScope is "user" (default) or "org". Org-scoped grants wrap the
+	// Project Vault Key with the organization public key.
+	GrantScope string `json:"grant_scope,omitempty"`
 }
 
 // --- Projects ---
@@ -141,6 +144,11 @@ func (c *Client) VerifyVaultKey(authKeyHash string) error {
 
 type KeyGrantResponse struct {
 	WrappedProjectVaultKey string `json:"wrapped_project_vault_key"`
+	// Scope is "user" or "org". For org-scoped grants the caller must also
+	// unwrap WrappedOrgPrivateKey with their personal private key.
+	Scope                string `json:"scope,omitempty"`
+	OrgID                string `json:"org_id,omitempty"`
+	WrappedOrgPrivateKey string `json:"wrapped_org_private_key,omitempty"`
 }
 
 func (c *Client) GetKeyGrant(projectID string) (*KeyGrantResponse, error) {
