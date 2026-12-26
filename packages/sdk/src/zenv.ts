@@ -38,7 +38,7 @@ import {
 	ZEnvValidationError,
 } from "./errors.ts"
 import { extractKeys, type InferSchema, pickSchema, validateValues } from "./schema.ts"
-import type { CryptoState, ZEnvConfig } from "./types.ts"
+import type { CryptoState, UsageEntry, ZEnvConfig } from "./types.ts"
 
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
@@ -414,6 +414,44 @@ export class ZEnv<S extends Record<string, unknown> = Record<string, unknown>> {
 				query: { project_id: this.projectId, environment: this.environment },
 			},
 		})
+	}
+
+	/**
+	 * Fetch daily usage counters for a project. Defaults to the configured
+	 * project. Returns rows for the last 30 days unless overridden.
+	 */
+	async getUsage(projectId?: string): Promise<UsageEntry[]> {
+		const projectID = projectId ?? this.projectId
+		const { data, error } = await this.client.GET("/projects/{projectID}/usage", {
+			params: { path: { projectID } },
+		})
+
+		if (error || !data) {
+			throw new ZEnvFetchError(
+				`[zEnv] Failed to fetch usage for project '${projectID}': \${JSON.stringify(error)}`,
+			)
+		}
+
+		return (data.entries ?? []).map((e) => ({
+			date: e.date ?? "",
+			environment: (e.environment ?? "development") as UsageEntry["environment"],
+			requests: e.requests ?? 0,
+			encrypted_ops: e.encrypted_ops ?? 0,
+		}))
+	}
+
+	/**
+	 * Report client-side crypto operations for usage metering. Best-effort —
+	 * failures are swallowed to never break user code.
+	 */
+	async recordOps(ops: number): Promise<void> {
+		try {
+			await this.client.POST("/usage/ops", {
+				body: { ops },
+			})
+		} catch {
+			// Metering is best-effort — never fail user code because of it.
+		}
 	}
 
 	// ─── Private helpers ─────────────────────────────────────────────────────

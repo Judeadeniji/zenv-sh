@@ -1993,6 +1993,64 @@ const docTemplate = `{
                 }
             }
         },
+        "/projects/{projectID}/usage": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns daily API request and encrypted-op counts for a project. Requires session auth.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "usage"
+                ],
+                "summary": "View project usage",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project UUID",
+                        "name": "projectID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.UsageViewResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/sdk/projects": {
             "post": {
                 "security": [
@@ -2858,6 +2916,60 @@ const docTemplate = `{
                 }
             }
         },
+        "/sdk/vault/verify": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Verifies the user's Vault Key via the auth key hash without exposing it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sdk"
+                ],
+                "summary": "Verify vault key",
+                "parameters": [
+                    {
+                        "description": "Auth key hash",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.VerifyVaultRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Vault key is correct"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Wrong vault key",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/sdk/whoami": {
             "get": {
                 "security": [
@@ -3698,6 +3810,95 @@ const docTemplate = `{
                 }
             }
         },
+        "/usage/drain": {
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Flushes all Redis usage counters to Postgres. Admin-only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "usage"
+                ],
+                "summary": "Drain usage counters",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "integer"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/usage/ops": {
+            "post": {
+                "description": "Increments a per-project encrypted-op counter. Called by SDK/CLI after local encrypt/decrypt operations.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "usage"
+                ],
+                "summary": "Record client-side crypto ops",
+                "parameters": [
+                    {
+                        "description": "Number of operations",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.RecordOpsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/users/public-key": {
             "get": {
                 "security": [
@@ -4314,6 +4515,14 @@ const docTemplate = `{
                 }
             }
         },
+        "api_internal_handler.RecordOpsRequest": {
+            "type": "object",
+            "properties": {
+                "ops": {
+                    "type": "integer"
+                }
+            }
+        },
         "api_internal_handler.RecoverWithKitRequest": {
             "type": "object",
             "properties": {
@@ -4701,6 +4910,41 @@ const docTemplate = `{
                 }
             }
         },
+        "api_internal_handler.UsageEntry": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "description": "YYYY-MM-DD",
+                    "type": "string"
+                },
+                "encrypted_ops": {
+                    "description": "client-side encrypt/decrypt ops (SDK heartbeat)",
+                    "type": "integer"
+                },
+                "environment": {
+                    "description": "development | staging | production",
+                    "type": "string"
+                },
+                "requests": {
+                    "description": "API requests (server-metered)",
+                    "type": "integer"
+                }
+            }
+        },
+        "api_internal_handler.UsageViewResponse": {
+            "type": "object",
+            "properties": {
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api_internal_handler.UsageEntry"
+                    }
+                },
+                "project_id": {
+                    "type": "string"
+                }
+            }
+        },
         "api_internal_handler.VaultMaterialResponse": {
             "type": "object",
             "properties": {
@@ -4726,6 +4970,14 @@ const docTemplate = `{
                 },
                 "wrapped_private_key": {
                     "description": "base64",
+                    "type": "string"
+                }
+            }
+        },
+        "api_internal_handler.VerifyVaultRequest": {
+            "type": "object",
+            "properties": {
+                "auth_key_hash": {
                     "type": "string"
                 }
             }

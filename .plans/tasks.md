@@ -37,6 +37,7 @@
 - [x] New API routes: /v1/encrypt, /v1/decrypt, /v1/vaults — N/A (client-side via SDK; projects serve as vaults)
 - [x] Usage metering middleware
 - [x] SDK methods: zenv.encrypt(data), zenv.decrypt(ciphertext)
+- [x] SDK methods: zenv.getUsage(), zenv.recordOps()
 - [ ] Encryption API docs (SDK encrypt/decrypt)
 
 ### Docs site

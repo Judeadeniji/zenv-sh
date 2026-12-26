@@ -66,3 +66,14 @@ export interface CryptoState {
 	 */
 	hmacKey: Uint8Array
 }
+
+/**
+ * One day's usage for a project/environment.
+ */
+export interface UsageEntry {
+	/** YYYY-MM-DD */
+	date: string
+	environment: "development" | "staging" | "production"
+	requests: number
+	encrypted_ops: number
+}
