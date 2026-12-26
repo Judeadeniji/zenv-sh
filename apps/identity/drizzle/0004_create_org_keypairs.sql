@@ -13,7 +13,5 @@ CREATE INDEX IF NOT EXISTS idx_org_keypairs_org_id ON org_keypairs(org_id);
 -- Add org_id column to project_key_grants (nullable — org-scoped grants are opt-in for now)
 ALTER TABLE project_key_grants ADD COLUMN IF NOT EXISTS org_id UUID;
 
--- Additional unique constraint for org-scoped grants. NULLs are distinct in
--- Postgres, so existing user-scoped rows coexist with future org-scoped rows.
--- Kept as a plain index (not unique) until org grants are enforced.
+-- Additional index for org-scoped grants
 CREATE INDEX IF NOT EXISTS idx_project_key_grants_org_id ON project_key_grants(org_id);
