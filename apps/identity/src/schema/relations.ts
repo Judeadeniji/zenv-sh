@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm/relations"
+import { relations } from "drizzle-orm"
 import { organizations, users } from "./auth.js"
 import { projectKeyGrants, projectRotations, projectVaultKeys, projects } from "./project.js"
 import {
@@ -9,6 +9,7 @@ import {
 	vaultItemVersions,
 	vaultItems,
 } from "./vault.js"
+import { orgKeypairs } from "./orgkeypair.js"
 
 export const usersVaultRelations = relations(users, ({ many }) => ({
 	recoveryRequests_userId: many(recoveryRequests, {
@@ -142,3 +143,7 @@ export const vaultItemRotationsRelations = relations(vaultItemRotations, ({ one 
 		references: [vaultItems.id],
 	}),
 }))
+
+export const orgKeypairsRelations = relations(orgKeypairs, ({ many }) => ({
+	projectKeyGrants: many(projectKeyGrants),
+}));

@@ -19,6 +19,7 @@ type projectKeyGrantsTable struct {
 	// Columns
 	ID                     postgres.ColumnString
 	ProjectID              postgres.ColumnString
+	OrgID                    postgres.ColumnString
 	UserID                 postgres.ColumnString
 	WrappedProjectVaultKey postgres.ColumnBytea
 	GrantedAt              postgres.ColumnTimestampz
@@ -65,11 +66,12 @@ func newProjectKeyGrantsTableImpl(schemaName, tableName, alias string) projectKe
 	var (
 		IDColumn                     = postgres.StringColumn("id")
 		ProjectIDColumn              = postgres.StringColumn("project_id")
+		OrgIDColumn                  = postgres.StringColumn("org_id")
 		UserIDColumn                 = postgres.StringColumn("user_id")
 		WrappedProjectVaultKeyColumn = postgres.ByteaColumn("wrapped_project_vault_key")
 		GrantedAtColumn              = postgres.TimestampzColumn("granted_at")
-		allColumns                   = postgres.ColumnList{IDColumn, ProjectIDColumn, UserIDColumn, WrappedProjectVaultKeyColumn, GrantedAtColumn}
-		mutableColumns               = postgres.ColumnList{ProjectIDColumn, UserIDColumn, WrappedProjectVaultKeyColumn, GrantedAtColumn}
+		allColumns                   = postgres.ColumnList{IDColumn, ProjectIDColumn, OrgIDColumn, UserIDColumn, WrappedProjectVaultKeyColumn, GrantedAtColumn}
+		mutableColumns               = postgres.ColumnList{ProjectIDColumn, OrgIDColumn, UserIDColumn, WrappedProjectVaultKeyColumn, GrantedAtColumn}
 		defaultColumns               = postgres.ColumnList{IDColumn, GrantedAtColumn}
 	)
 
@@ -79,6 +81,7 @@ func newProjectKeyGrantsTableImpl(schemaName, tableName, alias string) projectKe
 		//Columns
 		ID:                     IDColumn,
 		ProjectID:              ProjectIDColumn,
+		OrgID:                    OrgIDColumn,
 		UserID:                 UserIDColumn,
 		WrappedProjectVaultKey: WrappedProjectVaultKeyColumn,
 		GrantedAt:              GrantedAtColumn,

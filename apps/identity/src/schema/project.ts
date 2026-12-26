@@ -11,6 +11,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { bytea } from "../pg-custom-types";
 import { organizations, users } from "./auth";
+import { orgKeypairs } from "./orgkeypair";
 
 // --- Enums ---
 export const rotationStatusEnum = pgEnum("rotation_status", [
@@ -103,6 +104,7 @@ export const projectKeyGrants = pgTable(
     {
         id: uuid().defaultRandom().primaryKey().notNull(),
         projectId: uuid("project_id").notNull(),
+        orgId: uuid("org_id"),
         userId: uuid("user_id").notNull(),
         wrappedProjectVaultKey: bytea("wrapped_project_vault_key").notNull(),
         grantedAt: timestamp("granted_at", { withTimezone: true, mode: "string" })
@@ -110,10 +112,16 @@ export const projectKeyGrants = pgTable(
             .notNull(),
     },
     (table) => [
+        index("idx_project_key_grants_org_id").on(table.orgId),
         foreignKey({
             columns: [table.projectId],
             foreignColumns: [projects.id],
             name: "project_key_grants_project_id_fkey",
+        }).onDelete("cascade"),
+        foreignKey({
+            columns: [table.orgId],
+            foreignColumns: [orgKeypairs.org_id],
+            name: "project_key_grants_org_id_fkey",
         }).onDelete("cascade"),
         foreignKey({
             columns: [table.userId],
@@ -121,5 +129,6 @@ export const projectKeyGrants = pgTable(
             name: "project_key_grants_user_id_fkey",
         }).onDelete("cascade"),
         unique("project_key_grants_project_id_user_id_key").on(table.projectId, table.userId),
+        unique("project_key_grants_project_id_org_id_key").on(table.projectId, table.orgId),
     ],
 );

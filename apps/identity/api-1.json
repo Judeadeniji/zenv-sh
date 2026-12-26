@@ -351,7 +351,7 @@
   ],
   "servers": [
     {
-      "url": "http://auth.zenv.localhost:1355/api/auth"
+      "url": "http://auth.zenv.localhost/api/auth"
     }
   ],
   "tags": [
