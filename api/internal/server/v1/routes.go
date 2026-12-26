@@ -23,6 +23,7 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 	projects := handler.NewProjectsHandler(db)
 	auditH := handler.NewAuditHandler(db, al)
 	prefs := handler.NewPreferencesHandler(db)
+	usage := handler.NewUsageHandler(db, rdb)
 
 	// Identity session routes — verified via session cookie or Bearer token
 	r.Group(func(r chi.Router) {
@@ -51,6 +52,10 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 	r.Group(func(r chi.Router) {
 		r.Use(identity.RequireSession)
 		r.Use(identity.RequireVaultUnlocked)
+		r.Use(middleware.UsageMetering(rdb))
+
+		r.Get("/projects/{projectID}/usage", usage.View)
+		r.Post("/usage/drain", usage.Drain)
 
 		r.Route("/secrets", func(r chi.Router) {
 			r.Post("/", secrets.Create)
@@ -107,6 +112,7 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 		r.Use(ta.Authenticate)
 
 		r.Get("/whoami", tokens.Whoami)
+		r.Post("/usage/ops", usage.RecordOps)
 		r.Get("/vault", projects.GetVaultMaterial)
 		r.Post("/vault/verify", projects.VerifyVaultKey)
 
