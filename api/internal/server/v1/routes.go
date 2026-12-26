@@ -21,6 +21,7 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 	secrets := handler.NewSecretsHandler(db)
 	tokens := handler.NewTokensHandler(db)
 	projects := handler.NewProjectsHandler(db)
+	orgs := handler.NewOrgsHandler(db)
 	auditH := handler.NewAuditHandler(db, al)
 	prefs := handler.NewPreferencesHandler(db)
 	usage := handler.NewUsageHandler(db, rdb)
@@ -74,6 +75,14 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 			r.Get("/", tokens.List)
 			r.Delete("/{tokenID}", tokens.Revoke)
 			r.Delete("/{tokenID}/destroy", tokens.Destroy)
+		})
+
+		r.Route("/orgs", func(r chi.Router) {
+			r.Get("/{orgID}/keypair", orgs.GetOrgKeypair)
+			r.Post("/{orgID}/keypair", orgs.CreateOrgKeypair)
+			r.Get("/{orgID}/key-grant", orgs.GetOrgKeyGrant)
+			r.Get("/{orgID}/key-grants", orgs.ListOrgKeyGrants)
+			r.Post("/{orgID}/key-grants", orgs.UpsertOrgKeyGrants)
 		})
 
 		r.Route("/projects", func(r chi.Router) {

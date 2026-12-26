@@ -1430,6 +1430,340 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{orgID}/key-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get organization key grant
+         * @description Returns the organization private key wrapped with the caller's personal public key. The server cannot unwrap it.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Organization UUID */
+                    orgID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.OrgKeyGrantResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgID}/key-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization key grants
+         * @description Returns org members who have vaults, their public keys, and whether they hold a wrapped org private key.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Organization UUID */
+                    orgID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ListOrgKeyGrantsResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Grant organization key access
+         * @description Stores organization private keys wrapped with each target member's personal public key.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Organization UUID */
+                    orgID: string;
+                };
+                cookie?: never;
+            };
+            /** @description Wrapped org private keys per member */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["api_internal_handler.UpsertOrgKeyGrantsRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: string;
+                        };
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgID}/keypair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get organization public key
+         * @description Returns the client-generated X25519 organization public key. The server never stores the unwrapped private key.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Organization UUID */
+                    orgID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.OrgKeypairResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create organization keypair
+         * @description Stores the client-generated organization public key and the organization private key wrapped with the creator's personal public key.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Organization UUID */
+                    orgID: string;
+                };
+                cookie?: never;
+            };
+            /** @description Org public key + creator's wrapped org private key */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["api_internal_handler.CreateOrgKeypairRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.OrgKeypairResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/preferences": {
         parameters: {
             query?: never;
@@ -1870,7 +2204,7 @@ export interface paths {
         };
         /**
          * Get project key grant
-         * @description Returns the current user's wrapped Project Vault Key for a project.
+         * @description Returns the current user's wrapped Project Vault Key for a project. For org-scoped grants, also returns the caller's wrapped organization private key (both wrapped server-side only with public keys).
          */
         get: {
             parameters: {
@@ -1891,6 +2225,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["api_internal_handler.KeyGrantResponse"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
                     };
                 };
                 /** @description Not Found */
@@ -1946,6 +2289,15 @@ export interface paths {
                 };
                 /** @description Bad Request */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.ErrorResponse"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2538,7 +2890,7 @@ export interface paths {
         };
         /**
          * Get project key grant (SDK)
-         * @description Returns the **token creator's** wrapped project vault key for the given project (`project_key_grants` row matching token `created_by` and path `projectID`). Used by CLIs and automation to unwrap the project vault key without a browser session. Not a generic lookup for arbitrary users.
+         * @description Returns the **token creator's** wrapped project vault key for the given project. For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.
          */
         get: {
             parameters: {
@@ -4492,6 +4844,8 @@ export interface components {
                 /** @description base64 */
                 wrapped_project_vault_key?: string;
             }[];
+            /** @description base64 — PVK wrapped with org public key */
+            new_org_wrapped_project_vault_key?: string;
             /** @description base64 */
             new_project_salt?: string;
             /** @description base64 */
@@ -4505,14 +4859,22 @@ export interface components {
             new_wrapped_dek?: string;
             new_wrapped_private_key?: string;
         };
+        "api_internal_handler.CreateOrgKeypairRequest": {
+            /** @description base64 X25519 public key */
+            public_key?: string;
+            /** @description base64 — private key wrapped with creator's public key */
+            wrapped_org_private_key?: string;
+        };
         "api_internal_handler.CreateProjectRequest": {
+            /** @description "user" (default) or "org" */
+            grant_scope?: string;
             name?: string;
             organization_id?: string;
             /** @description base64 — generated client-side */
             project_salt?: string;
             /** @description base64 — Project DEK wrapped with Project KEK */
             wrapped_project_dek?: string;
-            /** @description base64 — Project Vault Key wrapped with user's public key */
+            /** @description base64 — Project Vault Key wrapped with the target public key */
             wrapped_project_vault_key?: string;
         };
         "api_internal_handler.CreateSecretRequest": {
@@ -4580,11 +4942,19 @@ export interface components {
             user_id?: string;
         };
         "api_internal_handler.KeyGrantResponse": {
+            org_id?: string;
+            /** @description "org" or "user" */
+            scope?: string;
+            /** @description base64 — present for org-scoped grants */
+            wrapped_org_private_key?: string;
             /** @description base64 */
             wrapped_project_vault_key?: string;
         };
         "api_internal_handler.ListKeyGrantsResponse": {
             members?: components["schemas"]["api_internal_handler.KeyGrantMember"][];
+        };
+        "api_internal_handler.ListOrgKeyGrantsResponse": {
+            members?: components["schemas"]["api_internal_handler.OrgKeyGrantMember"][];
         };
         "api_internal_handler.ListProjectsResponse": {
             meta?: components["schemas"]["api_internal_handler.Meta"];
@@ -4636,6 +5006,23 @@ export interface components {
             per_page?: number;
             total?: number;
             total_pages?: number;
+        };
+        "api_internal_handler.OrgKeyGrantMember": {
+            email?: string;
+            has_grant?: boolean;
+            /** @description base64 */
+            public_key?: string;
+            user_id?: string;
+        };
+        "api_internal_handler.OrgKeyGrantResponse": {
+            /** @description base64 */
+            wrapped_org_private_key?: string;
+        };
+        "api_internal_handler.OrgKeypairResponse": {
+            /** @description caller has a wrapped org private key */
+            has_grant?: boolean;
+            /** @description base64 */
+            public_key?: string;
         };
         "api_internal_handler.ProjectCryptoResponse": {
             /** @description base64 */
@@ -4847,6 +5234,13 @@ export interface components {
             metadata?: number[];
             /** @description base64 */
             nonce?: string;
+        };
+        "api_internal_handler.UpsertOrgKeyGrantsRequest": {
+            grants?: {
+                user_id?: string;
+                /** @description base64 */
+                wrapped_org_private_key?: string;
+            }[];
         };
         "api_internal_handler.UsageEntry": {
             /** @description YYYY-MM-DD */

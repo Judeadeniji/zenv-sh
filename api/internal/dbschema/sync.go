@@ -93,25 +93,86 @@ func ensureAdditiveMigrations(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("check vault_items.metadata: %w", err)
 	}
-	if hasMetadata {
-		return nil
+	if !hasMetadata {
+		var hasVaultItems bool
+		if err = db.QueryRowContext(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM information_schema.tables
+				WHERE table_schema = 'public' AND table_name = 'vault_items'
+			)`,
+		).Scan(&hasVaultItems); err != nil {
+			return fmt.Errorf("check vault_items table: %w", err)
+		}
+		if hasVaultItems {
+			if _, err := db.ExecContext(ctx,
+				`ALTER TABLE "vault_items" ADD COLUMN IF NOT EXISTS "metadata" jsonb DEFAULT '{}'::jsonb NOT NULL`,
+			); err != nil {
+				return fmt.Errorf("add vault_items.metadata: %w", err)
+			}
+		}
 	}
-	var hasVaultItems bool
-	if err = db.QueryRowContext(ctx,
-		`SELECT EXISTS(
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'public' AND table_name = 'vault_items'
+
+	if err := ensureOrgKeySchema(ctx, db); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ensureOrgKeySchema brings reused test containers up to migration 0006
+// without touching data that is already in the new shape. It is idempotent.
+func ensureOrgKeySchema(ctx context.Context, db *sql.DB) error {
+	statements := []string{
+		// Legacy server-generated private keys are meaningless now: clients
+		// never held them. Drop the column so the server never stores private key material.
+		`ALTER TABLE org_keypairs DROP COLUMN IF EXISTS private_key`,
+		`CREATE TABLE IF NOT EXISTS org_key_grants (
+			id                      UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+			org_id                  UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+			user_id                 UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			wrapped_org_private_key BYTEA NOT NULL,
+			granted_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+			UNIQUE (org_id, user_id)
 		)`,
-	).Scan(&hasVaultItems); err != nil {
-		return fmt.Errorf("check vault_items table: %w", err)
+		`CREATE INDEX IF NOT EXISTS idx_org_key_grants_org_id ON org_key_grants(org_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_org_key_grants_user_id ON org_key_grants(user_id)`,
+		`ALTER TABLE project_key_grants ALTER COLUMN user_id DROP NOT NULL`,
+		`UPDATE project_key_grants SET org_id = NULL WHERE org_id IS NOT NULL AND user_id IS NOT NULL`,
+		`DO $$
+		BEGIN
+			IF NOT EXISTS (
+				SELECT 1 FROM pg_constraint
+				WHERE conname = 'org_keypairs_org_id_fkey'
+				  AND conrelid = 'org_keypairs'::regclass
+			) THEN
+				ALTER TABLE org_keypairs
+				ADD CONSTRAINT org_keypairs_org_id_fkey
+				FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE;
+			END IF;
+			IF NOT EXISTS (
+				SELECT 1 FROM pg_constraint
+				WHERE conname = 'project_key_grants_scope_check'
+				  AND conrelid = 'project_key_grants'::regclass
+			) THEN
+				ALTER TABLE project_key_grants
+				ADD CONSTRAINT project_key_grants_scope_check
+				CHECK ((org_id IS NOT NULL AND user_id IS NULL)
+					OR (org_id IS NULL AND user_id IS NOT NULL));
+			END IF;
+			IF NOT EXISTS (
+				SELECT 1 FROM pg_constraint
+				WHERE conname = 'project_key_grants_org_id_fkey'
+				  AND conrelid = 'project_key_grants'::regclass
+			) THEN
+				ALTER TABLE project_key_grants
+				ADD CONSTRAINT project_key_grants_org_id_fkey
+				FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE;
+			END IF;
+		END $$`,
 	}
-	if !hasVaultItems {
-		return nil
-	}
-	if _, err := db.ExecContext(ctx,
-		`ALTER TABLE "vault_items" ADD COLUMN IF NOT EXISTS "metadata" jsonb DEFAULT '{}'::jsonb NOT NULL`,
-	); err != nil {
-		return fmt.Errorf("add vault_items.metadata: %w", err)
+	for i, stmt := range statements {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure org key schema step %d: %w", i, err)
+		}
 	}
 	return nil
 }

@@ -24,36 +24,10 @@ import (
 	"github.com/Judeadeniji/zenv-sh/api/internal/user_lookup"
 )
 
-// upsertProjectKeyGrant inserts or updates a project_key_grants row on (project_id, org_id, user_id).
-// If orgID is provided, it inserts an org-scoped grant; otherwise it falls back to user-scoped.
-func upsertProjectKeyGrant(ctx context.Context, db qrm.Executable, projectID, orgID uuid.UUID, userID uuid.UUID, wrappedKey []byte) error {
+// upsertUserProjectKeyGrant inserts or updates a user-scoped project_key_grants
+// row. The wrapped key is encrypted to the target user's personal public key.
+func upsertUserProjectKeyGrant(ctx context.Context, db qrm.Executable, projectID, userID uuid.UUID, wrappedKey []byte) error {
 	now := time.Now().UTC()
-	if orgID != uuid.Nil {
-		// Org-scoped grant: INSERT/UPDATE on (project_id, org_id)
-		_, err := table.ProjectKeyGrants.INSERT(
-			table.ProjectKeyGrants.ID,
-			table.ProjectKeyGrants.ProjectID,
-			table.ProjectKeyGrants.OrgID,
-			table.ProjectKeyGrants.UserID,
-			table.ProjectKeyGrants.WrappedProjectVaultKey,
-			table.ProjectKeyGrants.GrantedAt,
-		).VALUES(
-			uuid.New(),
-			projectID,
-			orgID,
-			userID,
-			wrappedKey,
-			now,
-		).ON_CONFLICT(table.ProjectKeyGrants.ProjectID, table.ProjectKeyGrants.OrgID).
-			DO_UPDATE(SET(
-				table.ProjectKeyGrants.WrappedProjectVaultKey.SET(table.ProjectKeyGrants.EXCLUDED.WrappedProjectVaultKey),
-				table.ProjectKeyGrants.GrantedAt.SET(TimestampzT(now)),
-			)).
-			ExecContext(ctx, db)
-		return err
-	}
-
-	// User-scoped grant (fallback): INSERT/UPDATE on (project_id, user_id)
 	_, err := table.ProjectKeyGrants.INSERT(
 		table.ProjectKeyGrants.ID,
 		table.ProjectKeyGrants.ProjectID,
@@ -67,6 +41,32 @@ func upsertProjectKeyGrant(ctx context.Context, db qrm.Executable, projectID, or
 		wrappedKey,
 		now,
 	).ON_CONFLICT(table.ProjectKeyGrants.ProjectID, table.ProjectKeyGrants.UserID).
+		DO_UPDATE(SET(
+			table.ProjectKeyGrants.WrappedProjectVaultKey.SET(table.ProjectKeyGrants.EXCLUDED.WrappedProjectVaultKey),
+			table.ProjectKeyGrants.GrantedAt.SET(TimestampzT(now)),
+		)).
+		ExecContext(ctx, db)
+	return err
+}
+
+// upsertOrgProjectKeyGrant inserts or updates an org-scoped project_key_grants
+// row. The wrapped key is encrypted to the organization's public key; any
+// member holding a wrapped copy of the org private key can unwrap it.
+func upsertOrgProjectKeyGrant(ctx context.Context, db qrm.Executable, projectID, orgID uuid.UUID, wrappedKey []byte) error {
+	now := time.Now().UTC()
+	_, err := table.ProjectKeyGrants.INSERT(
+		table.ProjectKeyGrants.ID,
+		table.ProjectKeyGrants.ProjectID,
+		table.ProjectKeyGrants.OrgID,
+		table.ProjectKeyGrants.WrappedProjectVaultKey,
+		table.ProjectKeyGrants.GrantedAt,
+	).VALUES(
+		uuid.New(),
+		projectID,
+		orgID,
+		wrappedKey,
+		now,
+	).ON_CONFLICT(table.ProjectKeyGrants.ProjectID, table.ProjectKeyGrants.OrgID).
 		DO_UPDATE(SET(
 			table.ProjectKeyGrants.WrappedProjectVaultKey.SET(table.ProjectKeyGrants.EXCLUDED.WrappedProjectVaultKey),
 			table.ProjectKeyGrants.GrantedAt.SET(TimestampzT(now)),
@@ -134,7 +134,8 @@ type CreateProjectRequest struct {
 	Name                   string `json:"name"`
 	ProjectSalt            string `json:"project_salt"`              // base64 — generated client-side
 	WrappedProjectDEK      string `json:"wrapped_project_dek"`       // base64 — Project DEK wrapped with Project KEK
-	WrappedProjectVaultKey string `json:"wrapped_project_vault_key"` // base64 — Project Vault Key wrapped with user's public key
+	WrappedProjectVaultKey string `json:"wrapped_project_vault_key"` // base64 — Project Vault Key wrapped with the target public key
+	GrantScope             string `json:"grant_scope,omitempty"`     // "user" (default) or "org"
 }
 
 type ProjectResponse struct {
@@ -199,6 +200,41 @@ func (h *ProjectsHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid base64 in wrapped_project_vault_key"})
 		return
 	}
+	if len(wrappedProjectVaultKey) == 0 {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "wrapped_project_vault_key must not be empty"})
+		return
+	}
+	grantScope := req.GrantScope
+	if grantScope == "" {
+		grantScope = "user"
+	}
+	if grantScope != "user" && grantScope != "org" {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "grant_scope must be \"user\" or \"org\""})
+		return
+	}
+	if grantScope == "org" {
+		hasOrgKeypair, err := orgKeypairExists(r.Context(), h.db, orgID)
+		if err != nil {
+			slog.Error("create project: org keypair check", "error", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to check organization keypair"})
+			return
+		}
+		if !hasOrgKeypair {
+			writeJSON(w, http.StatusConflict, ErrorResponse{Error: "organization keypair not initialized"})
+			return
+		}
+	}
+
+	isMember, err := isOrgMember(r.Context(), h.db, userID, orgID)
+	if err != nil {
+		slog.Error("create project: membership check", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify organization membership"})
+		return
+	}
+	if !isMember {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "not a member of this organization"})
+		return
+	}
 
 	// Use a transaction — project + vault key + grant must all succeed together.
 	tx, err := h.db.Begin()
@@ -243,9 +279,14 @@ func (h *ProjectsHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 3. Insert org-scoped key grant for the creating user
-	if err = upsertProjectKeyGrant(r.Context(), tx, projectID, orgID, userID, wrappedProjectVaultKey); err != nil {
-		slog.Error("create project: upsert key grant", "error", err)
+	// 3. Insert the key grant in the requested scope.
+	if grantScope == "org" {
+		err = upsertOrgProjectKeyGrant(r.Context(), tx, projectID, orgID, wrappedProjectVaultKey)
+	} else {
+		err = upsertUserProjectKeyGrant(r.Context(), tx, projectID, userID, wrappedProjectVaultKey)
+	}
+	if err != nil {
+		slog.Error("create project: upsert key grant", "error", err, "scope", grantScope)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to create key grant"})
 		return
 	}
@@ -501,11 +542,12 @@ func (h *ProjectsHandler) StartRotation(w http.ResponseWriter, r *http.Request) 
 		WHERE(
 			table.ProjectRotations.ProjectID.EQ(UUID(projectID)).
 				AND(table.ProjectRotations.Status.IN(
-					String(string(model.RotationStatus_Staging)),
-					String(string(model.RotationStatus_Committing)),
+					NewEnumValue(string(model.RotationStatus_Staging)),
+					NewEnumValue(string(model.RotationStatus_Committing)),
 				)),
 		).
 		QueryContext(r.Context(), h.db, &countResult); err != nil {
+		slog.Error("start rotation: check active rotations", "error", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to check rotations"})
 		return
 	}
@@ -691,9 +733,10 @@ func (h *ProjectsHandler) StageRotation(w http.ResponseWriter, r *http.Request) 
 }
 
 type CommitRotationRequest struct {
-	NewWrappedProjectDEK string `json:"new_wrapped_project_dek"` // base64
-	NewProjectSalt       string `json:"new_project_salt"`        // base64
-	NewKeyGrants         []struct {
+	NewWrappedProjectDEK         string `json:"new_wrapped_project_dek"`                     // base64
+	NewProjectSalt               string `json:"new_project_salt"`                            // base64
+	NewOrgWrappedProjectVaultKey string `json:"new_org_wrapped_project_vault_key,omitempty"` // base64 — PVK wrapped with org public key
+	NewKeyGrants                 []struct {
 		UserID                 string `json:"user_id"`
 		WrappedProjectVaultKey string `json:"wrapped_project_vault_key"` // base64
 	} `json:"new_key_grants"`
@@ -744,6 +787,36 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	var newOrgWrappedPVK []byte
+	if req.NewOrgWrappedProjectVaultKey != "" {
+		newOrgWrappedPVK, err = base64.StdEncoding.DecodeString(req.NewOrgWrappedProjectVaultKey)
+		if err != nil || len(newOrgWrappedPVK) == 0 {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid new_org_wrapped_project_vault_key"})
+			return
+		}
+	}
+
+	orgID, err := h.getProjectOrgID(projectID)
+	if err != nil {
+		if err.Error() == "project not found" {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
+		return
+	}
+	if len(newOrgWrappedPVK) > 0 {
+		hasOrgKeypair, err := orgKeypairExists(r.Context(), h.db, orgID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to check organization keypair"})
+			return
+		}
+		if !hasOrgKeypair {
+			writeJSON(w, http.StatusConflict, ErrorResponse{Error: "organization keypair not initialized"})
+			return
+		}
+	}
+
 	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to begin transaction"})
@@ -756,10 +829,10 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 	if err = table.ProjectRotations.UPDATE(
 		table.ProjectRotations.Status,
 	).SET(
-		String(string(model.RotationStatus_Committing)),
+		NewEnumValue(string(model.RotationStatus_Committing)),
 	).WHERE(
 		table.ProjectRotations.RotationID.EQ(UUID(rotationID)).
-			AND(table.ProjectRotations.Status.EQ(String(string(model.RotationStatus_Staging)))),
+			AND(table.ProjectRotations.Status.EQ(NewEnumValue(string(model.RotationStatus_Staging)))),
 	).RETURNING(
 		table.ProjectRotations.Status,
 	).QueryContext(r.Context(), tx, &updatedRotation); err != nil {
@@ -811,19 +884,37 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// 4. Upsert key grants — INSERT new members, UPDATE existing ones.
+	// 4. Upsert user-scoped key grants — INSERT new members, UPDATE existing ones.
 	for _, grant := range req.NewKeyGrants {
 		grantUserID, err := uuid.Parse(grant.UserID)
 		if err != nil {
 			continue
 		}
 		wrappedKey, err := base64.StdEncoding.DecodeString(grant.WrappedProjectVaultKey)
-		if err != nil {
+		if err != nil || len(wrappedKey) == 0 {
 			continue
 		}
-		if err = upsertProjectKeyGrant(r.Context(), tx, projectID, uuid.Nil, grantUserID, wrappedKey); err != nil {
+		if err = upsertUserProjectKeyGrant(r.Context(), tx, projectID, grantUserID, wrappedKey); err != nil {
 			slog.Error("commit rotation: upsert grant", "user_id", grantUserID, "error", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to update key grants"})
+			return
 		}
+	}
+
+	// 4b. Update or clear the org-scoped grant so it never holds a stale PVK.
+	if len(newOrgWrappedPVK) > 0 {
+		if err = upsertOrgProjectKeyGrant(r.Context(), tx, projectID, orgID, newOrgWrappedPVK); err != nil {
+			slog.Error("commit rotation: upsert org grant", "org_id", orgID, "error", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to update organization key grant"})
+			return
+		}
+	} else if _, err = table.ProjectKeyGrants.DELETE().WHERE(
+		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
+			AND(table.ProjectKeyGrants.OrgID.IS_NOT_NULL()),
+	).ExecContext(r.Context(), tx); err != nil {
+		slog.Error("commit rotation: delete stale org grant", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to clear organization key grant"})
+		return
 	}
 
 	// 5. Clean up staging rows.
@@ -838,7 +929,7 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 		table.ProjectRotations.Status,
 		table.ProjectRotations.CompletedAt,
 	).SET(
-		String(string(model.RotationStatus_Complete)),
+		NewEnumValue(string(model.RotationStatus_Complete)),
 		TimestampzT(now),
 	).WHERE(
 		table.ProjectRotations.RotationID.EQ(UUID(rotationID)),
@@ -851,7 +942,7 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 		if _, ferr := table.ProjectRotations.UPDATE(
 			table.ProjectRotations.Status,
 		).SET(
-			String(string(model.RotationStatus_Failed)),
+			NewEnumValue(string(model.RotationStatus_Failed)),
 		).WHERE(
 			table.ProjectRotations.RotationID.EQ(UUID(rotationID)),
 		).ExecContext(r.Context(), h.db); ferr != nil {
@@ -887,8 +978,8 @@ func (h *ProjectsHandler) CancelRotation(w http.ResponseWriter, r *http.Request)
 	if _, err := table.ProjectRotations.DELETE().WHERE(
 		table.ProjectRotations.RotationID.EQ(UUID(rotationID)).
 			AND(table.ProjectRotations.Status.IN(
-				String(string(model.RotationStatus_Staging)),
-				String(string(model.RotationStatus_Failed)),
+				NewEnumValue(string(model.RotationStatus_Staging)),
+				NewEnumValue(string(model.RotationStatus_Failed)),
 			)),
 	).ExecContext(r.Context(), h.db); err != nil {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to cancel rotation"})
@@ -952,6 +1043,40 @@ func (h *ProjectsHandler) CreateForToken(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid base64 in wrapped_project_vault_key"})
 		return
 	}
+	if len(wrappedProjectVaultKey) == 0 {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "wrapped_project_vault_key must not be empty"})
+		return
+	}
+	grantScope := req.GrantScope
+	if grantScope == "" {
+		grantScope = "user"
+	}
+	if grantScope != "user" && grantScope != "org" {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "grant_scope must be \"user\" or \"org\""})
+		return
+	}
+	if grantScope == "org" {
+		hasOrgKeypair, err := orgKeypairExists(r.Context(), h.db, orgID)
+		if err != nil {
+			slog.Error("create project for token: org keypair check", "error", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to check organization keypair"})
+			return
+		}
+		if !hasOrgKeypair {
+			writeJSON(w, http.StatusConflict, ErrorResponse{Error: "organization keypair not initialized"})
+			return
+		}
+	}
+	isMember, err := isOrgMember(r.Context(), h.db, userID, orgID)
+	if err != nil {
+		slog.Error("create project for token: membership check", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify organization membership"})
+		return
+	}
+	if !isMember {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "not a member of this organization"})
+		return
+	}
 
 	tx, err := h.db.Begin()
 	if err != nil {
@@ -990,9 +1115,14 @@ func (h *ProjectsHandler) CreateForToken(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Insert org-scoped key grant for this project
-	if err = upsertProjectKeyGrant(r.Context(), tx, projectID, orgID, userID, wrappedProjectVaultKey); err != nil {
-		slog.Error("create project for token: upsert key grant", "error", err)
+	// Insert the key grant in the requested scope.
+	if grantScope == "org" {
+		err = upsertOrgProjectKeyGrant(r.Context(), tx, projectID, orgID, wrappedProjectVaultKey)
+	} else {
+		err = upsertUserProjectKeyGrant(r.Context(), tx, projectID, userID, wrappedProjectVaultKey)
+	}
+	if err != nil {
+		slog.Error("create project for token: upsert key grant", "error", err, "scope", grantScope)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to create key grant"})
 		return
 	}
@@ -1079,14 +1209,71 @@ func (h *ProjectsHandler) GetCrypto(w http.ResponseWriter, r *http.Request) {
 
 type KeyGrantResponse struct {
 	WrappedProjectVaultKey string `json:"wrapped_project_vault_key"` // base64
+	Scope                  string `json:"scope"`                     // "org" or "user"
+	OrgID                  string `json:"org_id,omitempty"`
+	WrappedOrgPrivateKey   string `json:"wrapped_org_private_key,omitempty"` // base64 — present for org-scoped grants
+}
+
+// resolveProjectKeyGrant returns the grant the caller can actually decrypt.
+//
+// For an org-scoped project grant the caller must also hold a wrapped copy of
+// the organization private key; in that case the wrapped org private key is
+// returned so the client can unwrap the Project Vault Key without the server
+// ever seeing plaintext. If the caller cannot use the org grant, fall back to
+// their user-scoped grant.
+func resolveProjectKeyGrant(ctx context.Context, db qrm.Queryable, projectID, orgID, userID uuid.UUID) (*KeyGrantResponse, error) {
+	var orgGrant model.ProjectKeyGrants
+	err := SELECT(table.ProjectKeyGrants.WrappedProjectVaultKey).
+		FROM(table.ProjectKeyGrants).
+		WHERE(
+			table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
+				AND(table.ProjectKeyGrants.OrgID.EQ(UUID(orgID))),
+		).
+		QueryContext(ctx, db, &orgGrant)
+	if err == nil {
+		orgKeyGrant, kerr := getUserOrgKeyGrant(ctx, db, orgID, userID)
+		if kerr != nil {
+			return nil, kerr
+		}
+		if orgKeyGrant != nil {
+			return &KeyGrantResponse{
+				WrappedProjectVaultKey: base64.StdEncoding.EncodeToString(orgGrant.WrappedProjectVaultKey),
+				Scope:                  "org",
+				OrgID:                  orgID.String(),
+				WrappedOrgPrivateKey:   base64.StdEncoding.EncodeToString(orgKeyGrant.WrappedOrgPrivateKey),
+			}, nil
+		}
+	} else if !errors.Is(err, qrm.ErrNoRows) {
+		return nil, err
+	}
+
+	var userGrant model.ProjectKeyGrants
+	err = SELECT(table.ProjectKeyGrants.WrappedProjectVaultKey).
+		FROM(table.ProjectKeyGrants).
+		WHERE(
+			table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
+				AND(table.ProjectKeyGrants.UserID.EQ(UUID(userID))),
+		).
+		QueryContext(ctx, db, &userGrant)
+	if err != nil {
+		if errors.Is(err, qrm.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &KeyGrantResponse{
+		WrappedProjectVaultKey: base64.StdEncoding.EncodeToString(userGrant.WrappedProjectVaultKey),
+		Scope:                  "user",
+	}, nil
 }
 
 // @Summary		Get project key grant
-// @Description	Returns the current user's wrapped Project Vault Key for a project.
+// @Description	Returns the current user's wrapped Project Vault Key for a project. For org-scoped grants, also returns the caller's wrapped organization private key (both wrapped server-side only with public keys).
 // @Tags			projects
 // @Produce		json
 // @Param			projectID	path		string	true	"Project UUID"
 // @Success		200			{object}	KeyGrantResponse
+// @Failure		403			{object}	ErrorResponse
 // @Failure		404			{object}	ErrorResponse
 // @Security		SessionAuth
 // @Router			/projects/{projectID}/key-grant [get]
@@ -1109,51 +1296,38 @@ func (h *ProjectsHandler) GetKeyGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// First, resolve the organization for this project
+	// Resolve the organization for this project and require membership.
 	orgID, err := h.getProjectOrgID(projectID)
 	if err != nil {
+		if err.Error() == "project not found" {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
 		return
 	}
-
-	var grant model.ProjectKeyGrants
-
-	// Look up org-scoped grant (project_id, org_id) first
-	stmt := SELECT(
-		table.ProjectKeyGrants.WrappedProjectVaultKey,
-	).FROM(table.ProjectKeyGrants).WHERE(
-		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
-			AND(table.ProjectKeyGrants.OrgID.EQ(UUID(orgID))),
-	)
-
-	if err := stmt.Query(h.db, &grant); err == nil {
-		writeJSON(w, http.StatusOK, KeyGrantResponse{
-			WrappedProjectVaultKey: base64.StdEncoding.EncodeToString(grant.WrappedProjectVaultKey),
-		})
+	role, err := lookupOrgMemberRole(r.Context(), h.db, userID, orgID)
+	if err != nil {
+		slog.Error("projects.key_grant: membership", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify organization membership"})
+		return
+	}
+	if role == "" {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "not a member of this organization"})
 		return
 	}
 
-	// Fall back to user-scoped grant (project_id, user_id)
-	stmt = SELECT(
-		table.ProjectKeyGrants.WrappedProjectVaultKey,
-	).FROM(table.ProjectKeyGrants).WHERE(
-		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
-			AND(table.ProjectKeyGrants.UserID.EQ(UUID(userID))),
-	)
-
-	if err := stmt.Query(h.db, &grant); err != nil {
-		if errors.Is(err, qrm.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "no key grant found for this project"})
-			return
-		}
+	resp, err := resolveProjectKeyGrant(r.Context(), h.db, projectID, orgID, userID)
+	if err != nil {
 		slog.Error("projects.key_grant: query", "error", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to fetch key grant"})
 		return
 	}
-
-	writeJSON(w, http.StatusOK, KeyGrantResponse{
-		WrappedProjectVaultKey: base64.StdEncoding.EncodeToString(grant.WrappedProjectVaultKey),
-	})
+	if resp == nil {
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "no key grant found for this project"})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- List Key Grants (for rotation and access management) ---
@@ -1170,7 +1344,9 @@ type ListKeyGrantsResponse struct {
 }
 
 // ListKeyGrants returns ALL org members for a project, with a has_grant flag indicating
-// whether they have a key grant. Members without vaults (no public_key) are excluded.
+// whether they have effective access: either a user-scoped key grant, or the
+// project has an org-scoped grant and the member holds a wrapped org private key.
+// Members without vaults (no public_key) are excluded.
 // Used for DEK rotation (re-wrap for all) and access management (grant new members).
 //
 //	@Summary		List key grants
@@ -1180,6 +1356,7 @@ type ListKeyGrantsResponse struct {
 //	@Param			projectID	path		string	true	"Project UUID"
 //	@Success		200			{object}	ListKeyGrantsResponse
 //	@Failure		400			{object}	ErrorResponse
+//	@Failure		403			{object}	ErrorResponse
 //	@Failure		500			{object}	ErrorResponse
 //	@Security		SessionAuth
 //	@Router			/projects/{projectID}/key-grants [get]
@@ -1189,63 +1366,103 @@ func (h *ProjectsHandler) ListKeyGrants(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project ID"})
 		return
 	}
-
-	om := table.Members.AS("om")
-	p := table.Projects.AS("p")
-	i := table.Identities.AS("i")
-	pkg := table.ProjectKeyGrants.AS("pkg")
-
-	type keyGrantRow struct {
-		UserID    string `alias:"om.user_id"`
-		PublicKey []byte `alias:"i.public_key"`
-		HasGrant  bool   `alias:"has_grant"`
+	sess := middleware.GetSession(r.Context())
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "authentication required"})
+		return
+	}
+	callerID, err := uuid.Parse(sess.UserID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "invalid session"})
+		return
+	}
+	orgID, err := h.getProjectOrgID(projectID)
+	if err != nil {
+		if err.Error() == "project not found" {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
+		return
+	}
+	role, err := lookupOrgMemberRole(r.Context(), h.db, callerID, orgID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify organization membership"})
+		return
+	}
+	if role == "" {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "not a member of this organization"})
+		return
 	}
 
-	stmt := SELECT(
-		om.UserID,
-		i.PublicKey,
-		pkg.UserID.IS_NOT_NULL().AS("has_grant"),
-	).FROM(
-		om.INNER_JOIN(p, p.ID.EQ(UUID(projectID)).AND(om.OrganizationID.EQ(p.OrganizationID))).
-			INNER_JOIN(i, i.IdentityID.EQ(om.UserID)).
-			LEFT_JOIN(pkg, pkg.ProjectID.EQ(p.ID).AND(pkg.UserID.EQ(om.UserID))),
-	).WHERE(
-		i.PublicKey.IS_NOT_NULL(),
-	)
-
-	var rows []keyGrantRow
-	if err := stmt.QueryContext(r.Context(), h.db, &rows); err != nil {
+	const query = `
+		SELECT m.user_id::text, i.public_key,
+			(
+				EXISTS(
+					SELECT 1 FROM project_key_grants pkg
+					WHERE pkg.project_id = $1 AND pkg.user_id = m.user_id
+				)
+				OR (
+					EXISTS(
+						SELECT 1 FROM project_key_grants pkg
+						WHERE pkg.project_id = $1 AND pkg.org_id = $2
+					)
+					AND EXISTS(
+						SELECT 1 FROM org_key_grants okg
+						WHERE okg.org_id = $2 AND okg.user_id = m.user_id
+					)
+				)
+			) AS has_grant
+		FROM members m
+		JOIN identities i ON i.identity_id = m.user_id
+		WHERE m.organization_id = $2 AND i.public_key IS NOT NULL
+	`
+	rows, err := h.db.QueryContext(r.Context(), query, projectID, orgID)
+	if err != nil {
 		slog.Error("list_key_grants: query", "error", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to list key grants"})
 		return
 	}
+	defer rows.Close()
 
+	var found []KeyGrantMember
 	var memberIDs []uuid.UUID
-	for _, row := range rows {
-		if uid, err := uuid.Parse(row.UserID); err == nil {
+	for rows.Next() {
+		var userIDStr string
+		var publicKey []byte
+		var hasGrant bool
+		if err := rows.Scan(&userIDStr, &publicKey, &hasGrant); err != nil {
+			slog.Error("list_key_grants: scan", "error", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to list key grants"})
+			return
+		}
+		if uid, err := uuid.Parse(userIDStr); err == nil {
 			memberIDs = append(memberIDs, uid)
 		}
+		found = append(found, KeyGrantMember{
+			UserID:    userIDStr,
+			PublicKey: base64.StdEncoding.EncodeToString(publicKey),
+			HasGrant:  hasGrant,
+		})
 	}
+	if err := rows.Err(); err != nil {
+		slog.Error("list_key_grants: rows", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to list key grants"})
+		return
+	}
+
 	profByID, err := user_lookup.BatchByIDs(r.Context(), h.db, memberIDs)
 	if err != nil {
 		slog.Error("list_key_grants: user lookup", "error", err)
 	}
 
-	members := make([]KeyGrantMember, 0, len(rows))
-	for _, row := range rows {
-		email := ""
-		if p, ok := profByID[row.UserID]; ok {
-			email = p.Email
+	for i := range found {
+		if p, ok := profByID[found[i].UserID]; ok {
+			found[i].Email = p.Email
 		}
-		members = append(members, KeyGrantMember{
-			UserID:    row.UserID,
-			Email:     email,
-			PublicKey: base64.StdEncoding.EncodeToString(row.PublicKey),
-			HasGrant:  row.HasGrant,
-		})
 	}
 
-	writeJSON(w, http.StatusOK, ListKeyGrantsResponse{Members: members})
+	writeJSON(w, http.StatusOK, ListKeyGrantsResponse{Members: found})
 }
 
 // --- Grant Access ---
@@ -1328,14 +1545,27 @@ func (h *ProjectsHandler) GrantAccess(w http.ResponseWriter, r *http.Request) {
 	for _, grant := range req.Grants {
 		grantUserID, err := uuid.Parse(grant.UserID)
 		if err != nil {
-			continue
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid user_id"})
+			return
 		}
 		wrappedKey, err := base64.StdEncoding.DecodeString(grant.WrappedProjectVaultKey)
 		if err != nil || len(wrappedKey) == 0 {
-			continue
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid wrapped_project_vault_key"})
+			return
 		}
-		if err := upsertProjectKeyGrant(r.Context(), tx, projectID, orgID, grantUserID, wrappedKey); err != nil {
-			slog.Error("grant_access: upsert", "org_id", orgID, "user_id", grantUserID, "error", err)
+		member, err := isOrgMember(r.Context(), tx, grantUserID, orgID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify target membership"})
+			return
+		}
+		if !member {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "user is not a member of the organization"})
+			return
+		}
+		if err := upsertUserProjectKeyGrant(r.Context(), tx, projectID, grantUserID, wrappedKey); err != nil {
+			slog.Error("grant_access: upsert", "user_id", grantUserID, "error", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to grant access"})
+			return
 		}
 	}
 
@@ -1349,7 +1579,7 @@ func (h *ProjectsHandler) GrantAccess(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Get project key grant (SDK)
-// @Description	Returns the **token creator's** wrapped project vault key for the given project (`project_key_grants` row matching token `created_by` and path `projectID`). Used by CLIs and automation to unwrap the project vault key without a browser session. Not a generic lookup for arbitrary users.
+// @Description	Returns the **token creator's** wrapped project vault key for the given project. For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.
 // @Tags			sdk
 // @Produce		json
 // @Param			projectID	path	string	true	"Project ID"
@@ -1373,55 +1603,27 @@ func (h *ProjectsHandler) GetKeyGrantForToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// First, resolve the organization for this project
-	var orgID uuid.UUID
-	err = h.db.QueryRowContext(context.Background(),
-		"SELECT organization_id FROM projects WHERE id = $1 LIMIT 1",
-		projectID,
-	).Scan(&orgID)
+	orgID, err := h.getProjectOrgID(projectID)
 	if err != nil {
+		if err.Error() == "project not found" {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
 		return
 	}
 
-	var grant model.ProjectKeyGrants
-
-	// Look up the grant by org-scoped key (project_id, org_id) first
-	stmt := SELECT(
-		table.ProjectKeyGrants.WrappedProjectVaultKey,
-	).FROM(table.ProjectKeyGrants).WHERE(
-		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
-			AND(table.ProjectKeyGrants.OrgID.EQ(UUID(orgID))),
-	)
-
-	if err := stmt.Query(h.db, &grant); err == nil {
-		writeJSON(w, http.StatusOK, KeyGrantResponse{
-			WrappedProjectVaultKey: base64.StdEncoding.EncodeToString(grant.WrappedProjectVaultKey),
-		})
-		return
-	}
-
-	// Fall back to user-scoped grant (project_id, user_id) as fallback
-	stmt = SELECT(
-		table.ProjectKeyGrants.WrappedProjectVaultKey,
-	).FROM(table.ProjectKeyGrants).WHERE(
-		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
-			AND(table.ProjectKeyGrants.UserID.EQ(UUID(userID))),
-	)
-
-	if err := stmt.Query(h.db, &grant); err != nil {
-		if errors.Is(err, qrm.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "no key grant found for this project"})
-			return
-		}
+	resp, err := resolveProjectKeyGrant(r.Context(), h.db, projectID, orgID, userID)
+	if err != nil {
 		slog.Error("projects.key_grant_for_token: query", "error", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to fetch key grant"})
 		return
 	}
-
-	writeJSON(w, http.StatusOK, KeyGrantResponse{
-		WrappedProjectVaultKey: base64.StdEncoding.EncodeToString(grant.WrappedProjectVaultKey),
-	})
+	if resp == nil {
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "no key grant found for this project"})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- SDK Vault Material ---

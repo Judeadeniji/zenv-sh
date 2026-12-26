@@ -1194,6 +1194,295 @@ const docTemplate = `{
                 }
             }
         },
+        "/orgs/{orgID}/key-grant": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns the organization private key wrapped with the caller's personal public key. The server cannot unwrap it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orgs"
+                ],
+                "summary": "Get organization key grant",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization UUID",
+                        "name": "orgID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.OrgKeyGrantResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/orgs/{orgID}/key-grants": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns org members who have vaults, their public keys, and whether they hold a wrapped org private key.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orgs"
+                ],
+                "summary": "List organization key grants",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization UUID",
+                        "name": "orgID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ListOrgKeyGrantsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Stores organization private keys wrapped with each target member's personal public key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orgs"
+                ],
+                "summary": "Grant organization key access",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization UUID",
+                        "name": "orgID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Wrapped org private keys per member",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.UpsertOrgKeyGrantsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/orgs/{orgID}/keypair": {
+            "get": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Returns the client-generated X25519 organization public key. The server never stores the unwrapped private key.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orgs"
+                ],
+                "summary": "Get organization public key",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization UUID",
+                        "name": "orgID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.OrgKeypairResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "SessionAuth": []
+                    }
+                ],
+                "description": "Stores the client-generated organization public key and the organization private key wrapped with the creator's personal public key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orgs"
+                ],
+                "summary": "Create organization keypair",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization UUID",
+                        "name": "orgID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Org public key + creator's wrapped org private key",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.CreateOrgKeypairRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.OrgKeypairResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/preferences": {
             "get": {
                 "security": [
@@ -1597,7 +1886,7 @@ const docTemplate = `{
                         "SessionAuth": []
                     }
                 ],
-                "description": "Returns the current user's wrapped Project Vault Key for a project.",
+                "description": "Returns the current user's wrapped Project Vault Key for a project. For org-scoped grants, also returns the caller's wrapped organization private key (both wrapped server-side only with public keys).",
                 "produces": [
                     "application/json"
                 ],
@@ -1619,6 +1908,12 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/api_internal_handler.KeyGrantResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
                         }
                     },
                     "404": {
@@ -1663,6 +1958,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api_internal_handler.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api_internal_handler.ErrorResponse"
                         }
@@ -2161,7 +2462,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the **token creator's** wrapped project vault key for the given project (` + "`" + `project_key_grants` + "`" + ` row matching token ` + "`" + `created_by` + "`" + ` and path ` + "`" + `projectID` + "`" + `). Used by CLIs and automation to unwrap the project vault key without a browser session. Not a generic lookup for arbitrary users.",
+                "description": "Returns the **token creator's** wrapped project vault key for the given project. For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.",
                 "produces": [
                     "application/json"
                 ],
@@ -4100,6 +4401,10 @@ const docTemplate = `{
                         }
                     }
                 },
+                "new_org_wrapped_project_vault_key": {
+                    "description": "base64 — PVK wrapped with org public key",
+                    "type": "string"
+                },
                 "new_project_salt": {
                     "description": "base64",
                     "type": "string"
@@ -4133,9 +4438,26 @@ const docTemplate = `{
                 }
             }
         },
+        "api_internal_handler.CreateOrgKeypairRequest": {
+            "type": "object",
+            "properties": {
+                "public_key": {
+                    "description": "base64 X25519 public key",
+                    "type": "string"
+                },
+                "wrapped_org_private_key": {
+                    "description": "base64 — private key wrapped with creator's public key",
+                    "type": "string"
+                }
+            }
+        },
         "api_internal_handler.CreateProjectRequest": {
             "type": "object",
             "properties": {
+                "grant_scope": {
+                    "description": "\"user\" (default) or \"org\"",
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -4151,7 +4473,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "wrapped_project_vault_key": {
-                    "description": "base64 — Project Vault Key wrapped with user's public key",
+                    "description": "base64 — Project Vault Key wrapped with the target public key",
                     "type": "string"
                 }
             }
@@ -4327,6 +4649,17 @@ const docTemplate = `{
         "api_internal_handler.KeyGrantResponse": {
             "type": "object",
             "properties": {
+                "org_id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "description": "\"org\" or \"user\"",
+                    "type": "string"
+                },
+                "wrapped_org_private_key": {
+                    "description": "base64 — present for org-scoped grants",
+                    "type": "string"
+                },
                 "wrapped_project_vault_key": {
                     "description": "base64",
                     "type": "string"
@@ -4340,6 +4673,17 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api_internal_handler.KeyGrantMember"
+                    }
+                }
+            }
+        },
+        "api_internal_handler.ListOrgKeyGrantsResponse": {
+            "type": "object",
+            "properties": {
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api_internal_handler.OrgKeyGrantMember"
                     }
                 }
             }
@@ -4443,6 +4787,46 @@ const docTemplate = `{
                 },
                 "total_pages": {
                     "type": "integer"
+                }
+            }
+        },
+        "api_internal_handler.OrgKeyGrantMember": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "has_grant": {
+                    "type": "boolean"
+                },
+                "public_key": {
+                    "description": "base64",
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "api_internal_handler.OrgKeyGrantResponse": {
+            "type": "object",
+            "properties": {
+                "wrapped_org_private_key": {
+                    "description": "base64",
+                    "type": "string"
+                }
+            }
+        },
+        "api_internal_handler.OrgKeypairResponse": {
+            "type": "object",
+            "properties": {
+                "has_grant": {
+                    "description": "caller has a wrapped org private key",
+                    "type": "boolean"
+                },
+                "public_key": {
+                    "description": "base64",
+                    "type": "string"
                 }
             }
         },
@@ -4907,6 +5291,26 @@ const docTemplate = `{
                 "nonce": {
                     "description": "base64",
                     "type": "string"
+                }
+            }
+        },
+        "api_internal_handler.UpsertOrgKeyGrantsRequest": {
+            "type": "object",
+            "properties": {
+                "grants": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "user_id": {
+                                "type": "string"
+                            },
+                            "wrapped_org_private_key": {
+                                "description": "base64",
+                                "type": "string"
+                            }
+                        }
+                    }
                 }
             }
         },

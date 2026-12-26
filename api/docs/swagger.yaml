@@ -106,6 +106,9 @@ definitions:
               type: string
           type: object
         type: array
+      new_org_wrapped_project_vault_key:
+        description: base64 — PVK wrapped with org public key
+        type: string
       new_project_salt:
         description: base64
         type: string
@@ -128,8 +131,20 @@ definitions:
       new_wrapped_private_key:
         type: string
     type: object
+  api_internal_handler.CreateOrgKeypairRequest:
+    properties:
+      public_key:
+        description: base64 X25519 public key
+        type: string
+      wrapped_org_private_key:
+        description: base64 — private key wrapped with creator's public key
+        type: string
+    type: object
   api_internal_handler.CreateProjectRequest:
     properties:
+      grant_scope:
+        description: '"user" (default) or "org"'
+        type: string
       name:
         type: string
       organization_id:
@@ -141,7 +156,7 @@ definitions:
         description: base64 — Project DEK wrapped with Project KEK
         type: string
       wrapped_project_vault_key:
-        description: base64 — Project Vault Key wrapped with user's public key
+        description: base64 — Project Vault Key wrapped with the target public key
         type: string
     type: object
   api_internal_handler.CreateSecretRequest:
@@ -259,6 +274,14 @@ definitions:
     type: object
   api_internal_handler.KeyGrantResponse:
     properties:
+      org_id:
+        type: string
+      scope:
+        description: '"org" or "user"'
+        type: string
+      wrapped_org_private_key:
+        description: base64 — present for org-scoped grants
+        type: string
       wrapped_project_vault_key:
         description: base64
         type: string
@@ -268,6 +291,13 @@ definitions:
       members:
         items:
           $ref: '#/definitions/api_internal_handler.KeyGrantMember'
+        type: array
+    type: object
+  api_internal_handler.ListOrgKeyGrantsResponse:
+    properties:
+      members:
+        items:
+          $ref: '#/definitions/api_internal_handler.OrgKeyGrantMember'
         type: array
     type: object
   api_internal_handler.ListProjectsResponse:
@@ -341,6 +371,33 @@ definitions:
         type: integer
       total_pages:
         type: integer
+    type: object
+  api_internal_handler.OrgKeyGrantMember:
+    properties:
+      email:
+        type: string
+      has_grant:
+        type: boolean
+      public_key:
+        description: base64
+        type: string
+      user_id:
+        type: string
+    type: object
+  api_internal_handler.OrgKeyGrantResponse:
+    properties:
+      wrapped_org_private_key:
+        description: base64
+        type: string
+    type: object
+  api_internal_handler.OrgKeypairResponse:
+    properties:
+      has_grant:
+        description: caller has a wrapped org private key
+        type: boolean
+      public_key:
+        description: base64
+        type: string
     type: object
   api_internal_handler.ProjectCryptoResponse:
     properties:
@@ -663,6 +720,19 @@ definitions:
       nonce:
         description: base64
         type: string
+    type: object
+  api_internal_handler.UpsertOrgKeyGrantsRequest:
+    properties:
+      grants:
+        items:
+          properties:
+            user_id:
+              type: string
+            wrapped_org_private_key:
+              description: base64
+              type: string
+          type: object
+        type: array
     type: object
   api_internal_handler.UsageEntry:
     properties:
@@ -1559,6 +1629,196 @@ paths:
       summary: Unlock vault
       tags:
       - auth
+  /orgs/{orgID}/key-grant:
+    get:
+      description: Returns the organization private key wrapped with the caller's
+        personal public key. The server cannot unwrap it.
+      parameters:
+      - description: Organization UUID
+        in: path
+        name: orgID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api_internal_handler.OrgKeyGrantResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+      security:
+      - SessionAuth: []
+      summary: Get organization key grant
+      tags:
+      - orgs
+  /orgs/{orgID}/key-grants:
+    get:
+      description: Returns org members who have vaults, their public keys, and whether
+        they hold a wrapped org private key.
+      parameters:
+      - description: Organization UUID
+        in: path
+        name: orgID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api_internal_handler.ListOrgKeyGrantsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+      security:
+      - SessionAuth: []
+      summary: List organization key grants
+      tags:
+      - orgs
+    post:
+      consumes:
+      - application/json
+      description: Stores organization private keys wrapped with each target member's
+        personal public key.
+      parameters:
+      - description: Organization UUID
+        in: path
+        name: orgID
+        required: true
+        type: string
+      - description: Wrapped org private keys per member
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api_internal_handler.UpsertOrgKeyGrantsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+      security:
+      - SessionAuth: []
+      summary: Grant organization key access
+      tags:
+      - orgs
+  /orgs/{orgID}/keypair:
+    get:
+      description: Returns the client-generated X25519 organization public key. The
+        server never stores the unwrapped private key.
+      parameters:
+      - description: Organization UUID
+        in: path
+        name: orgID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api_internal_handler.OrgKeypairResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+      security:
+      - SessionAuth: []
+      summary: Get organization public key
+      tags:
+      - orgs
+    post:
+      consumes:
+      - application/json
+      description: Stores the client-generated organization public key and the organization
+        private key wrapped with the creator's personal public key.
+      parameters:
+      - description: Organization UUID
+        in: path
+        name: orgID
+        required: true
+        type: string
+      - description: Org public key + creator's wrapped org private key
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api_internal_handler.CreateOrgKeypairRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api_internal_handler.OrgKeypairResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+      security:
+      - SessionAuth: []
+      summary: Create organization keypair
+      tags:
+      - orgs
   /preferences:
     get:
       description: Returns the current user's preference JSON.
@@ -1818,6 +2078,8 @@ paths:
   /projects/{projectID}/key-grant:
     get:
       description: Returns the current user's wrapped Project Vault Key for a project.
+        For org-scoped grants, also returns the caller's wrapped organization private
+        key (both wrapped server-side only with public keys).
       parameters:
       - description: Project UUID
         in: path
@@ -1831,6 +2093,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/api_internal_handler.KeyGrantResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -1859,6 +2125,10 @@ paths:
             $ref: '#/definitions/api_internal_handler.ListKeyGrantsResponse'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api_internal_handler.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api_internal_handler.ErrorResponse'
         "500":
@@ -2190,9 +2460,8 @@ paths:
   /sdk/projects/{projectID}/key-grant:
     get:
       description: Returns the **token creator's** wrapped project vault key for the
-        given project (`project_key_grants` row matching token `created_by` and path
-        `projectID`). Used by CLIs and automation to unwrap the project vault key
-        without a browser session. Not a generic lookup for arbitrary users.
+        given project. For org-scoped grants also returns the creator's wrapped organization
+        private key when available. Not a generic lookup for arbitrary users.
       parameters:
       - description: Project ID
         in: path
