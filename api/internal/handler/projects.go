@@ -1273,6 +1273,12 @@ type GrantAccessRequest struct {
 //	@Security		SessionAuth
 //	@Router			/projects/{projectID}/grants [post]
 func (h *ProjectsHandler) GrantAccess(w http.ResponseWriter, r *http.Request) {
+	sess := middleware.GetSession(r.Context())
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "authentication required"})
+		return
+	}
+
 	projectID, err := uuid.Parse(chi.URLParam(r, "projectID"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project ID"})
@@ -1292,6 +1298,23 @@ func (h *ProjectsHandler) GrantAccess(w http.ResponseWriter, r *http.Request) {
 	orgID, err := h.getProjectOrgID(projectID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
+		return
+	}
+
+	// Role check: only org owners and admins can grant access to projects.
+	callerID, err := uuid.Parse(sess.UserID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "invalid session"})
+		return
+	}
+	allowed, err := h.canGrantAccess(callerID, orgID)
+	if err != nil {
+		slog.Error("grant_access: role check", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify permissions"})
+		return
+	}
+	if !allowed {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "only organization owners and admins can grant access"})
 		return
 	}
 
