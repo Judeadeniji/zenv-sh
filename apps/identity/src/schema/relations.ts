@@ -9,7 +9,7 @@ import {
 	vaultItemVersions,
 	vaultItems,
 } from "./vault.js"
-import { orgKeypairs } from "./orgkeypair.js"
+import { orgKeyGrants, orgKeypairs } from "./orgkeypair.js"
 
 export const usersVaultRelations = relations(users, ({ many }) => ({
 	recoveryRequests_userId: many(recoveryRequests, {
@@ -31,6 +31,8 @@ export const usersVaultRelations = relations(users, ({ many }) => ({
 
 export const organizationsVaultRelations = relations(organizations, ({ many }) => ({
 	projects: many(projects),
+	orgKeypairs: many(orgKeypairs),
+	orgKeyGrants: many(orgKeyGrants),
 }))
 
 export const projectsRelations = relations(projects, ({ one, many }) => ({
@@ -86,6 +88,10 @@ export const projectKeyGrantsRelations = relations(projectKeyGrants, ({ one }) =
 	user: one(users, {
 		fields: [projectKeyGrants.userId],
 		references: [users.id],
+	}),
+	organization: one(organizations, {
+		fields: [projectKeyGrants.orgId],
+		references: [organizations.id],
 	}),
 }))
 
@@ -144,6 +150,20 @@ export const vaultItemRotationsRelations = relations(vaultItemRotations, ({ one 
 	}),
 }))
 
-export const orgKeypairsRelations = relations(orgKeypairs, ({ many }) => ({
-	projectKeyGrants: many(projectKeyGrants),
-}));
+export const orgKeypairsRelations = relations(orgKeypairs, ({ one }) => ({
+	organization: one(organizations, {
+		fields: [orgKeypairs.orgId],
+		references: [organizations.id],
+	}),
+}))
+
+export const orgKeyGrantsRelations = relations(orgKeyGrants, ({ one }) => ({
+	organization: one(organizations, {
+		fields: [orgKeyGrants.orgId],
+		references: [organizations.id],
+	}),
+	user: one(users, {
+		fields: [orgKeyGrants.userId],
+		references: [users.id],
+	}),
+}))

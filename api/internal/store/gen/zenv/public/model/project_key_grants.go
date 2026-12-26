@@ -15,7 +15,8 @@ import (
 type ProjectKeyGrants struct {
 	ID                     uuid.UUID `sql:"primary_key"`
 	ProjectID              uuid.UUID
-	UserID                 uuid.UUID
+	UserID                 *uuid.UUID
 	WrappedProjectVaultKey []byte
 	GrantedAt              time.Time
+	OrgID                  *uuid.UUID
 }

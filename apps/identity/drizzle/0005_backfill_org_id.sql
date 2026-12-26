@@ -11,8 +11,18 @@ SET org_id = (
 WHERE org_id IS NULL;
 
 -- 2. Add unique constraint for org-scoped grants (project_id, org_id)
-ALTER TABLE project_key_grants
-ADD CONSTRAINT project_key_grants_project_id_org_id_key UNIQUE (project_id, org_id);
+-- 0004 also adds this constraint; guard so fresh databases do not duplicate it.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'project_key_grants_project_id_org_id_key'
+          AND conrelid = 'project_key_grants'::regclass
+    ) THEN
+        ALTER TABLE project_key_grants
+        ADD CONSTRAINT project_key_grants_project_id_org_id_key UNIQUE (project_id, org_id);
+    END IF;
+END $$;
 
 -- 3. Create index for org-scoped lookups
 CREATE INDEX IF NOT EXISTS idx_project_key_grants_org_id ON project_key_grants(org_id);

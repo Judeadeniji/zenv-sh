@@ -1,4 +1,5 @@
 import {
+    check,
     foreignKey,
     index,
     integer,
@@ -9,9 +10,9 @@ import {
     unique,
     uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { bytea } from "../pg-custom-types";
 import { organizations, users } from "./auth";
-import { orgKeypairs } from "./orgkeypair";
 
 // --- Enums ---
 export const rotationStatusEnum = pgEnum("rotation_status", [
@@ -99,13 +100,16 @@ export const projectRotations = pgTable(
 );
 
 // --- Project Key Grants Table ---
+// Two mutually exclusive scopes:
+//   org-scoped:  orgId set, userId NULL — key wrapped with the org public key
+//   user-scoped: userId set, orgId NULL — key wrapped with the member's public key
 export const projectKeyGrants = pgTable(
     "project_key_grants",
     {
         id: uuid().defaultRandom().primaryKey().notNull(),
         projectId: uuid("project_id").notNull(),
         orgId: uuid("org_id"),
-        userId: uuid("user_id").notNull(),
+        userId: uuid("user_id"),
         wrappedProjectVaultKey: bytea("wrapped_project_vault_key").notNull(),
         grantedAt: timestamp("granted_at", { withTimezone: true, mode: "string" })
             .defaultNow()
@@ -120,7 +124,7 @@ export const projectKeyGrants = pgTable(
         }).onDelete("cascade"),
         foreignKey({
             columns: [table.orgId],
-            foreignColumns: [orgKeypairs.org_id],
+            foreignColumns: [organizations.id],
             name: "project_key_grants_org_id_fkey",
         }).onDelete("cascade"),
         foreignKey({
@@ -130,5 +134,9 @@ export const projectKeyGrants = pgTable(
         }).onDelete("cascade"),
         unique("project_key_grants_project_id_user_id_key").on(table.projectId, table.userId),
         unique("project_key_grants_project_id_org_id_key").on(table.projectId, table.orgId),
+        check(
+            "project_key_grants_scope_check",
+            sql`(org_id IS NOT NULL AND user_id IS NULL) OR (org_id IS NULL AND user_id IS NOT NULL)`,
+        ),
     ],
 );

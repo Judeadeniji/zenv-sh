@@ -19,6 +19,8 @@ func UseSchema(schema string) {
 	Identities = Identities.FromSchema(schema)
 	Invitations = Invitations.FromSchema(schema)
 	Members = Members.FromSchema(schema)
+	OrgKeyGrants = OrgKeyGrants.FromSchema(schema)
+	OrgKeypairs = OrgKeypairs.FromSchema(schema)
 	Organizations = Organizations.FromSchema(schema)
 	ProjectKeyGrants = ProjectKeyGrants.FromSchema(schema)
 	ProjectRotations = ProjectRotations.FromSchema(schema)
