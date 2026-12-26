@@ -84,6 +84,49 @@ func NewProjectsHandler(db *sql.DB) *ProjectsHandler {
 	return &ProjectsHandler{db: db}
 }
 
+// getProjectOrgID resolves the organization_id for a project.
+func (h *ProjectsHandler) getProjectOrgID(projectID uuid.UUID) (uuid.UUID, error) {
+	var orgID uuid.UUID
+	err := h.db.QueryRowContext(context.Background(),
+		"SELECT organization_id FROM projects WHERE id = $1 LIMIT 1",
+		projectID,
+	).Scan(&orgID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return uuid.Nil, fmt.Errorf("project not found")
+		}
+		return uuid.Nil, err
+	}
+	return orgID, nil
+}
+
+// getOrgMemberRole returns the member's role in the org, or "" if not a member.
+// The identity_id in members matches the Better Auth user ID.
+func (h *ProjectsHandler) getOrgMemberRole(identityUserID uuid.UUID, orgID uuid.UUID) (string, error) {
+	var role string
+	err := h.db.QueryRowContext(context.Background(),
+		"SELECT m.role FROM members m WHERE m.user_id = $1 AND m.organization_id = $2 LIMIT 1",
+		identityUserID, orgID,
+	).Scan(&role)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+		return "", err
+	}
+	return role, nil
+}
+
+// canGrantAccess returns true if the user (Better Auth identity user ID) can
+// manage key grants for a project: owner or admin of the owning org.
+func (h *ProjectsHandler) canGrantAccess(identityUserID uuid.UUID, orgID uuid.UUID) (bool, error) {
+	role, err := h.getOrgMemberRole(identityUserID, orgID)
+	if err != nil {
+		return false, err
+	}
+	return role == "owner" || role == "admin", nil
+}
+
 // --- Create Project ---
 
 type CreateProjectRequest struct {
@@ -1066,11 +1109,34 @@ func (h *ProjectsHandler) GetKeyGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// First, resolve the organization for this project
+	orgID, err := h.getProjectOrgID(projectID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
+		return
+	}
+
 	var grant model.ProjectKeyGrants
+
+	// Look up org-scoped grant (project_id, org_id) first
 	stmt := SELECT(
 		table.ProjectKeyGrants.WrappedProjectVaultKey,
 	).FROM(table.ProjectKeyGrants).WHERE(
-		// TODO: ProjectKeyGrants should be tied to organization not user ID
+		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
+			AND(table.ProjectKeyGrants.OrgID.EQ(UUID(orgID))),
+	)
+
+	if err := stmt.Query(h.db, &grant); err == nil {
+		writeJSON(w, http.StatusOK, KeyGrantResponse{
+			WrappedProjectVaultKey: base64.StdEncoding.EncodeToString(grant.WrappedProjectVaultKey),
+		})
+		return
+	}
+
+	// Fall back to user-scoped grant (project_id, user_id)
+	stmt = SELECT(
+		table.ProjectKeyGrants.WrappedProjectVaultKey,
+	).FROM(table.ProjectKeyGrants).WHERE(
 		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
 			AND(table.ProjectKeyGrants.UserID.EQ(UUID(userID))),
 	)
@@ -1223,6 +1289,12 @@ func (h *ProjectsHandler) GrantAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	orgID, err := h.getProjectOrgID(projectID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
+		return
+	}
+
 	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to begin transaction"})
@@ -1239,8 +1311,8 @@ func (h *ProjectsHandler) GrantAccess(w http.ResponseWriter, r *http.Request) {
 		if err != nil || len(wrappedKey) == 0 {
 			continue
 		}
-		if err := upsertProjectKeyGrant(r.Context(), tx, projectID, uuid.Nil, grantUserID, wrappedKey); err != nil {
-			slog.Error("grant_access: upsert", "user_id", grantUserID, "error", err)
+		if err := upsertProjectKeyGrant(r.Context(), tx, projectID, orgID, grantUserID, wrappedKey); err != nil {
+			slog.Error("grant_access: upsert", "org_id", orgID, "user_id", grantUserID, "error", err)
 		}
 	}
 

@@ -8,6 +8,7 @@ import { db } from "./db.js"
 import * as schema from "./schema/index.js"
 import { env } from "./env.js"
 import { redis } from "./redis.js"
+import { syncMemberToZenv } from "./hooks.js"
 
 const trustedOrigins = env.TRUSTED_ORIGINS
 	? env.TRUSTED_ORIGINS.split(",").map((s) => s.trim())
@@ -103,22 +104,36 @@ export const auth = betterAuth({
 					// e.g., create default resources, send notifications, generate keypair
 					if (organization.name) {
 						// Generate org keypair for this organization
-						const { org_id } = organization
-						const { public_key, private_key } = generateOrgKeypair(org_id)
+						// organization.id is set by Better Auth at hook time
+						const { public_key, private_key } = generateOrgKeypair(organization.id)
 
 						// Store keypair in org_keypairs table
 						await db.execute(
 							sql`INSERT INTO org_keypairs (org_id, public_key, private_key)
-							 VALUES (${org_id}::uuid, ${public_key}::bytea, ${private_key}::bytea)
+							 VALUES (${organization.id}::uuid, ${public_key}::bytea, ${private_key}::bytea)
 							 ON CONFLICT (org_id) DO NOTHING`,
 						)
 
 						// Log creation
-						console.log(`Created org keypair for org ${org_id}`)
+						console.log(`Created org keypair for org ${organization.id}`)
 					}
+				},
+
+				// Member join flow hook: sync new members to zEnv organization_members
+				afterAddMember: async ({ member, user, organization }) => {
+					await syncMemberToZenv(member, organization)
 				},
 			},
 		}),
 		twoFactor(),
 	],
+	advanced: {
+		crossSubDomainCookies: {
+			enabled: !!env.COOKIE_DOMAIN,
+			domain: env.COOKIE_DOMAIN,
+		},
+		database: {
+			generateId: "uuid",
+		},
+	},
 })
