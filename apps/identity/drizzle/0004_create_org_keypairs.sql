@@ -15,3 +15,5 @@ ALTER TABLE project_key_grants ADD COLUMN IF NOT EXISTS org_id UUID;
 
 -- Additional index for org-scoped grants
 CREATE INDEX IF NOT EXISTS idx_project_key_grants_org_id ON project_key_grants(org_id);
+-- Unique constraint for org-scoped grants (project_id, org_id)
+ALTER TABLE project_key_grants ADD CONSTRAINT project_key_grants_project_id_org_id_key UNIQUE (project_id, org_id);

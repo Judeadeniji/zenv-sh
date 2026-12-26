@@ -200,18 +200,9 @@ func (h *ProjectsHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 3. Insert key grant for the creating user
-	insertGrant := table.ProjectKeyGrants.INSERT(
-		table.ProjectKeyGrants.ID,
-		table.ProjectKeyGrants.ProjectID,
-		table.ProjectKeyGrants.UserID,
-		table.ProjectKeyGrants.WrappedProjectVaultKey,
-		table.ProjectKeyGrants.GrantedAt,
-	).VALUES(uuid.New(), projectID, userID, wrappedProjectVaultKey, now)
-
-	_, err = insertGrant.Exec(tx)
-	if err != nil {
-		slog.Error("create project: insert key grant", "error", err)
+	// 3. Insert org-scoped key grant for the creating user
+	if err = upsertProjectKeyGrant(r.Context(), tx, projectID, orgID, userID, wrappedProjectVaultKey); err != nil {
+		slog.Error("create project: upsert key grant", "error", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to create key grant"})
 		return
 	}
@@ -956,16 +947,9 @@ func (h *ProjectsHandler) CreateForToken(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	insertGrant := table.ProjectKeyGrants.INSERT(
-		table.ProjectKeyGrants.ID,
-		table.ProjectKeyGrants.ProjectID,
-		table.ProjectKeyGrants.UserID,
-		table.ProjectKeyGrants.WrappedProjectVaultKey,
-		table.ProjectKeyGrants.GrantedAt,
-	).VALUES(uuid.New(), projectID, userID, wrappedProjectVaultKey, now)
-
-	if _, err = insertGrant.Exec(tx); err != nil {
-		slog.Error("create project for token: insert key grant", "error", err)
+	// Insert org-scoped key grant for this project
+	if err = upsertProjectKeyGrant(r.Context(), tx, projectID, orgID, userID, wrappedProjectVaultKey); err != nil {
+		slog.Error("create project for token: upsert key grant", "error", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to create key grant"})
 		return
 	}
@@ -1294,11 +1278,38 @@ func (h *ProjectsHandler) GetKeyGrantForToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// First, resolve the organization for this project
+	var orgID uuid.UUID
+	err = h.db.QueryRowContext(context.Background(),
+		"SELECT organization_id FROM projects WHERE id = $1 LIMIT 1",
+		projectID,
+	).Scan(&orgID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
+		return
+	}
+
 	var grant model.ProjectKeyGrants
+
+	// Look up the grant by org-scoped key (project_id, org_id) first
 	stmt := SELECT(
 		table.ProjectKeyGrants.WrappedProjectVaultKey,
 	).FROM(table.ProjectKeyGrants).WHERE(
-		// TODO: ProjectKeyGrants should be tied to organization not user ID
+		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
+			AND(table.ProjectKeyGrants.OrgID.EQ(UUID(orgID))),
+	)
+
+	if err := stmt.Query(h.db, &grant); err == nil {
+		writeJSON(w, http.StatusOK, KeyGrantResponse{
+			WrappedProjectVaultKey: base64.StdEncoding.EncodeToString(grant.WrappedProjectVaultKey),
+		})
+		return
+	}
+
+	// Fall back to user-scoped grant (project_id, user_id) as fallback
+	stmt = SELECT(
+		table.ProjectKeyGrants.WrappedProjectVaultKey,
+	).FROM(table.ProjectKeyGrants).WHERE(
 		table.ProjectKeyGrants.ProjectID.EQ(UUID(projectID)).
 			AND(table.ProjectKeyGrants.UserID.EQ(UUID(userID))),
 	)
