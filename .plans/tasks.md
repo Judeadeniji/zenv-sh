@@ -4,13 +4,13 @@
 
 ### Fixes + Polish
 
-- [ ] Audit log query — Go-Jet JOIN generates `uuid = text` operator mismatch (needs raw SQL cast)
+- [x] Audit log query — resolved by avoiding JOIN (BatchByIDs user lookup) (no uuid=text mismatch)
 - [ ] Argon2id in Web Worker — prevent UI freeze during unlock on slow pins
-- [ ] Auth pages protected from authenticated users (redirect /login → /unlock if already authed)
+- [x] Auth pages protected from authenticated users (redirect handled in `_auth` beforeLoad)
 - [ ] Blob encryption — encrypt arbitrary payloads (files, notes, cards) per the plan doc
 - [ ] Service token key grants: TODO — tie `project_key_grants` to org (not user) so tokens work regardless of which org member created them; requires org keypairs
 
-### Invitation Flow (Better Auth)
+### Invitation Flow (Identity)
 
 - [x] Rewrite `invite-member-dialog.tsx` — use `authClient.organization.inviteMember()` + show copyable invite link
 - [x] Add `sendInvitationEmail` stub to `apps/identity/src/auth.ts` organization plugin
@@ -46,7 +46,7 @@
 
 ### @zenv-sh/vite-plugin — build-time injection (Phase 2)
 
-- [ ] Scaffold packages/vite-plugin
+- [x] Scaffold packages/vite-plugin
 - [ ] Fetch + decrypt at build time via Amnesia TS
 - [ ] Generate virtual `@zenv-sh/secrets` module
 - [ ] Secret leak prevention (server-only TS enforcement, runtime guard, post-build scan)
@@ -55,7 +55,7 @@
 
 ### Monorepo scaffold
 
-- [x] go.work with 3 modules (amnesia, api, cli)
+- [x] go.work with 4 modules (amnesia, api, cli, sdk-go)
 - [x] Makefile, docker-compose.yml, .gitignore, pnpm-workspace.yaml
 - [x] All modules compile from root
 
