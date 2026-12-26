@@ -1,19 +1,20 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link, useNavigate, useParams } from "@tanstack/react-router"
-import { useMutation } from "@tanstack/react-query"
-import {
-	CardBox,
-	Card,
-	CardHeader,
-	CardTitle,
-	CardDescription,
-	CardContent,
-} from "#/components/ui/card"
+import { AlertCircle, UserPlus } from "lucide-react"
+import { toast } from "sonner"
 import { Alert, AlertDescription } from "#/components/ui/alert"
 import { Button } from "#/components/ui/button"
+import {
+	Card,
+	CardBox,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "#/components/ui/card"
 import { Spinner } from "#/components/ui/spinner"
 import { authClient } from "#/lib/auth-client"
-import { storageKeys, mutationKeys } from "#/lib/keys"
-import { AlertCircle, UserPlus } from "lucide-react"
+import { mutationKeys, queryKeys, storageKeys } from "#/lib/keys"
 
 export const Route = createFileRoute("/join/$token")({
 	component: JoinPage,
@@ -22,6 +23,7 @@ export const Route = createFileRoute("/join/$token")({
 function JoinPage() {
 	const { token } = useParams({ from: "/join/$token" })
 	const navigate = useNavigate()
+	const qc = useQueryClient()
 
 	const accept = useMutation({
 		mutationKey: mutationKeys.invite.accept,
@@ -42,10 +44,18 @@ function JoinPage() {
 				throw new Error(result.error.message ?? "Failed to accept invitation")
 			}
 
+			sessionStorage.removeItem(storageKeys.inviteToken)
 			return result.data
 		},
-		onSuccess: (data) => {
+		onSuccess: async (data) => {
 			if (data) {
+				await Promise.all([
+					qc.invalidateQueries({ queryKey: queryKeys.orgs.all }),
+					qc.invalidateQueries({ queryKey: queryKeys.auth.me }),
+				])
+				toast.success(
+					"Joined the organization. An admin needs to distribute the organization key before you can open org-scoped projects.",
+				)
 				navigate({ to: "/" })
 			}
 		},

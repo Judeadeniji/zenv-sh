@@ -1,23 +1,23 @@
 import {
+	keepPreviousData,
 	queryOptions,
 	useMutation,
 	useQuery,
 	useQueryClient,
-	keepPreviousData,
 } from "@tanstack/react-query"
 import {
-	generateSalt,
 	generateKey,
-	wrapKey,
+	generateSalt,
 	unwrapKey,
-	wrapWithPublicKey,
 	unwrapWithPrivateKey,
+	wrapKey,
+	wrapWithPublicKey,
 } from "@zenv-sh/amnesia"
-import { deriveKeysAsync } from "#/lib/derive-keys"
 import { api } from "#/lib/api-client"
+import { deriveKeysAsync } from "#/lib/derive-keys"
+import { fromBase64, toBase64, unpack } from "#/lib/encoding"
+import { mutationKeys, queryKeys } from "#/lib/keys"
 import { useAuthStore } from "#/lib/stores/auth"
-import { queryKeys, mutationKeys } from "#/lib/keys"
-import { toBase64, fromBase64, unpack } from "#/lib/encoding"
 
 export function projectsQueryOptions(
 	orgId: string,
@@ -91,10 +91,23 @@ export function useCreateProject() {
 			wrappedProjectDEK.set(wdNonce, 0)
 			wrappedProjectDEK.set(wdCt, wdNonce.length)
 
-			// Wrap Project Vault Key with user's public key (for key grant)
+			// Prefer an org-scoped grant when the org has a keypair and the caller
+			// holds a wrapped org private key; otherwise fall back to a user grant.
+			let grantScope: "org" | "user" = "user"
+			let recipientPublicKey = crypto.publicKey
+			const { data: orgKeypair, response: keypairResponse } = await api().GET(
+				"/orgs/{orgID}/keypair",
+				{ params: { path: { orgID: orgId } } },
+			)
+			if (keypairResponse.ok && orgKeypair?.public_key && orgKeypair.has_grant) {
+				grantScope = "org"
+				recipientPublicKey = fromBase64(orgKeypair.public_key)
+			}
+
+			// Wrap Project Vault Key with the recipient public key (org or member)
 			const wrappedProjectVaultKey = wrapWithPublicKey(
 				new TextEncoder().encode(projectVaultKey),
-				crypto.publicKey,
+				recipientPublicKey,
 			)
 
 			const { data, error } = await api().POST("/projects", {
@@ -104,6 +117,7 @@ export function useCreateProject() {
 					project_salt: toBase64(projectSalt),
 					wrapped_project_dek: toBase64(wrappedProjectDEK),
 					wrapped_project_vault_key: toBase64(wrappedProjectVaultKey),
+					grant_scope: grantScope,
 				},
 			})
 			if (error || !data) throw new Error("Failed to create project")
@@ -133,10 +147,40 @@ export function useDeleteProject() {
 }
 
 /**
+ * Unwrap a Project Vault Key grant.
+ *
+ * Org-scoped grants wrap the Project Vault Key with the organization public
+ * key; unwrap the caller's wrapped org private key first, then use it. User
+ * grants unwrap directly with the caller's personal private key.
+ */
+export function unwrapProjectVaultKeyFromGrant(
+	grant: {
+		wrapped_project_vault_key?: string
+		wrapped_org_private_key?: string
+		scope?: string
+	},
+	privateKey: Uint8Array,
+): Uint8Array {
+	const wrappedBytes = fromBase64(grant.wrapped_project_vault_key!)
+	if (grant.scope === "org" && grant.wrapped_org_private_key) {
+		const orgPrivateKey = unwrapWithPrivateKey(
+			fromBase64(grant.wrapped_org_private_key),
+			privateKey,
+		)
+		try {
+			return unwrapWithPrivateKey(wrappedBytes, orgPrivateKey)
+		} finally {
+			orgPrivateKey.fill(0)
+		}
+	}
+	return unwrapWithPrivateKey(wrappedBytes, privateKey)
+}
+
+/**
  * Fetch and unwrap the Project Vault Key from the user's key grant.
  *
  * Flow: GET /projects/{id}/key-grant → wrapped_project_vault_key
- *       → unwrapWithPrivateKey(wrapped, privateKey) → plaintext Project Vault Key
+ *       → unwrap with personal (or org-derived) private key → plaintext Project Vault Key
  */
 export function useProjectKey(projectId: string) {
 	const crypto = useAuthStore((s) => s.crypto)
@@ -152,8 +196,7 @@ export function useProjectKey(projectId: string) {
 			})
 			if (error || !data) throw new Error("No key grant found")
 
-			const wrappedBytes = fromBase64(data.wrapped_project_vault_key!)
-			const plaintext = unwrapWithPrivateKey(wrappedBytes, crypto.privateKey)
+			const plaintext = unwrapProjectVaultKeyFromGrant(data, crypto.privateKey)
 			return new TextDecoder().decode(plaintext)
 		},
 		enabled: !!crypto && !!projectId,
@@ -187,9 +230,8 @@ export function useProjectDEK(projectId: string) {
 			)
 			if (grantErr || !grantData) throw new Error("No key grant found")
 
-			const wrappedBytes = fromBase64(grantData.wrapped_project_vault_key!)
 			const projectVaultKey = new TextDecoder().decode(
-				unwrapWithPrivateKey(wrappedBytes, crypto.privateKey),
+				unwrapProjectVaultKeyFromGrant(grantData, crypto.privateKey),
 			)
 
 			// 2. Get project crypto material (salt + wrapped DEK)

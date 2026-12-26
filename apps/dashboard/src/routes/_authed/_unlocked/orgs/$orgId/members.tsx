@@ -1,27 +1,33 @@
-import { useState } from "react"
-import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
-import { z } from "zod"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Button } from "#/components/ui/button"
-import { Badge } from "#/components/ui/badge"
+import { KeyRound, Trash2, UserPlus, Users } from "lucide-react"
+import { useState } from "react"
+import { toast } from "sonner"
+import { z } from "zod"
+import { DataTable } from "#/components/data-table"
+import { InviteMemberDialog } from "#/components/invite-member-dialog"
+import { SearchInput } from "#/components/search-input"
 import { Avatar } from "#/components/ui/avatar"
-import { Spinner } from "#/components/ui/spinner"
+import { Badge } from "#/components/ui/badge"
+import { Button } from "#/components/ui/button"
 import {
 	Sheet,
 	SheetContent,
+	SheetDescription,
 	SheetHeader,
 	SheetTitle,
-	SheetDescription,
 } from "#/components/ui/sheet"
-import { DataTable } from "#/components/data-table"
-import { SearchInput } from "#/components/search-input"
-import { InviteMemberDialog } from "#/components/invite-member-dialog"
-import { orgMembersQueryOptions, useRemoveMember } from "#/lib/queries/orgs"
-import { meQueryOptions } from "#/lib/queries/auth"
-import { Users, UserPlus, Trash2 } from "lucide-react"
-import { getInitials } from "#/lib/utils"
+import { Spinner } from "#/components/ui/spinner"
 import { formatDateTime } from "#/lib/format"
+import { meQueryOptions } from "#/lib/queries/auth"
+import {
+	orgKeyGrantsQueryOptions,
+	orgMembersQueryOptions,
+	useDistributeOrgKey,
+	useRemoveMember,
+} from "#/lib/queries/orgs"
+import { getInitials } from "#/lib/utils"
 
 const searchSchema = z
 	.object({
@@ -61,10 +67,30 @@ function MembersPage() {
 
 	const { data: me } = useQuery(meQueryOptions)
 	const { data, isLoading } = useQuery(orgMembersQueryOptions(orgId, search))
+	const { data: orgGrants } = useQuery(orgKeyGrantsQueryOptions(orgId))
 	const removeMember = useRemoveMember()
+	const distributeOrgKey = useDistributeOrgKey()
 	const [selectedMember, setSelectedMember] = useState<MemberRow | null>(null)
 
+	const handleDistributeOrgKey = () => {
+		distributeOrgKey.mutate(
+			{ orgId },
+			{
+				onSuccess: ({ granted }) => {
+					toast.success(
+						granted > 0
+							? `Shared the organization key with ${granted} member${granted === 1 ? "" : "s"}`
+							: "All members already have organization key access",
+					)
+				},
+				onError: (err) => toast.error(err.message || "Failed to distribute organization key"),
+			},
+		)
+	}
+
 	const members = data?.members ?? []
+	const grantByUserId = new Map((orgGrants ?? []).map((grant) => [grant.user_id, grant]))
+	const pendingOrgKeyCount = (orgGrants ?? []).filter((grant) => !grant.has_grant).length
 
 	type MemberRow = (typeof members)[number]
 
@@ -97,6 +123,18 @@ function MembersPage() {
 					{row.original.role}
 				</Badge>
 			),
+		},
+		{
+			accessorKey: "org_key",
+			header: "Org key",
+			cell: ({ row }) => {
+				const hasOrgKey = grantByUserId.get(row.original.userId)?.has_grant ?? false
+				return (
+					<Badge variant={hasOrgKey ? "primary" : "warning"}>
+						{hasOrgKey ? "Shared" : "Pending"}
+					</Badge>
+				)
+			},
 		},
 		{
 			accessorKey: "created_at",
@@ -147,15 +185,35 @@ function MembersPage() {
 		<div>
 			<div className="mb-6 flex items-center justify-between">
 				<PageHeader />
-				<InviteMemberDialog
-					orgId={orgId}
-					trigger={
-						<Button type="button" size="sm">
-							<UserPlus /> Invite
-						</Button>
-					}
-				/>
+				<div className="flex items-center gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={handleDistributeOrgKey}
+						isLoading={distributeOrgKey.isPending}
+					>
+						<KeyRound className="size-3.5" /> Distribute org key
+					</Button>
+					<InviteMemberDialog
+						orgId={orgId}
+						trigger={
+							<Button type="button" size="sm">
+								<UserPlus /> Invite
+							</Button>
+						}
+					/>
+				</div>
 			</div>
+
+			{pendingOrgKeyCount > 0 && (
+				<div className="mb-4 flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+					<span>
+						{pendingOrgKeyCount} member{pendingOrgKeyCount === 1 ? "" : "s"} joined without a shared
+						organization key. Distribute the org key so they can decrypt org-scoped projects.
+					</span>
+				</div>
+			)}
 
 			<div className="mb-4 flex items-center gap-3">
 				<SearchInput
@@ -207,6 +265,18 @@ function MembersPage() {
 								<p className="mt-1">
 									<Badge variant={selectedMember.role === "admin" ? "primary" : "neutral"}>
 										{selectedMember.role}
+									</Badge>
+								</p>
+							</div>
+							<div>
+								<span className="text-xs font-medium text-muted-foreground">Organization key</span>
+								<p className="mt-1">
+									<Badge
+										variant={
+											grantByUserId.get(selectedMember.userId)?.has_grant ? "primary" : "warning"
+										}
+									>
+										{grantByUserId.get(selectedMember.userId)?.has_grant ? "Shared" : "Pending"}
 									</Badge>
 								</p>
 							</div>

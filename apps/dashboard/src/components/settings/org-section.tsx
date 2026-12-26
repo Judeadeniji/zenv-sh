@@ -1,29 +1,37 @@
-import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
+import { Link, useNavigate } from "@tanstack/react-router"
+import { AlertCircle, CheckCircle, Crown, KeyRound, Trash2 } from "lucide-react"
+import { useForm } from "react-hook-form"
+import { toast } from "sonner"
 import { z } from "zod"
-import { Button } from "#/components/ui/button"
-import { Input } from "#/components/ui/input"
-import { Label } from "#/components/ui/label"
 import { Alert, AlertDescription } from "#/components/ui/alert"
 import { Badge } from "#/components/ui/badge"
+import { Button } from "#/components/ui/button"
 import {
 	Dialog,
-	DialogTrigger,
+	DialogClose,
 	DialogContent,
-	DialogHeader,
-	DialogTitle,
 	DialogDescription,
 	DialogFooter,
-	DialogClose,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
 } from "#/components/ui/dialog"
-import { SettingsRow, SettingsDivider } from "./settings-row"
-import { useNavigate } from "@tanstack/react-router"
-import { orgQueryOptions, orgMembersQueryOptions } from "#/lib/queries/orgs"
-import { queryKeys, mutationKeys } from "#/lib/keys"
-import { AlertCircle, CheckCircle, Trash2, Crown } from "lucide-react"
+import { Input } from "#/components/ui/input"
+import { Label } from "#/components/ui/label"
+import { Spinner } from "#/components/ui/spinner"
 import { authClient } from "#/lib/auth-client"
+import { mutationKeys, queryKeys } from "#/lib/keys"
+import {
+	orgKeyGrantsQueryOptions,
+	orgKeypairQueryOptions,
+	orgMembersQueryOptions,
+	orgQueryOptions,
+	useDistributeOrgKey,
+	useEnsureOrgKeypair,
+} from "#/lib/queries/orgs"
+import { SettingsDivider, SettingsRow } from "./settings-row"
 
 // ── Schemas ──
 
@@ -44,6 +52,8 @@ export function OrgSection({ orgId }: { orgId: string }) {
 	return (
 		<div>
 			<RenameRow orgId={orgId} />
+			<SettingsDivider />
+			<OrgKeyRow orgId={orgId} />
 			<SettingsDivider />
 			<MembersRow orgId={orgId} />
 			<SettingsDivider />
@@ -125,12 +135,89 @@ function RenameRow({ orgId }: { orgId: string }) {
 	)
 }
 
+// ── Organization key ──
+
+function OrgKeyRow({ orgId }: { orgId: string }) {
+	const { data: keypair, isLoading: keypairLoading } = useQuery(orgKeypairQueryOptions(orgId))
+	const { data: grants } = useQuery(orgKeyGrantsQueryOptions(orgId))
+	const ensureKeypair = useEnsureOrgKeypair()
+	const distributeKey = useDistributeOrgKey()
+
+	const ungranted = (grants ?? []).filter((m) => !m.has_grant && m.public_key).length
+
+	const handleInitialize = () => {
+		ensureKeypair.mutate(
+			{ orgId },
+			{
+				onSuccess: () => toast.success("Organization key initialized"),
+				onError: (err) => toast.error(err.message || "Failed to initialize organization key"),
+			},
+		)
+	}
+
+	const handleDistribute = () => {
+		distributeKey.mutate(
+			{ orgId },
+			{
+				onSuccess: ({ granted }) =>
+					toast.success(
+						granted > 0
+							? `Shared organization key with ${granted} member${granted === 1 ? "" : "s"}`
+							: "All members already have organization key access",
+					),
+				onError: (err) => toast.error(err.message || "Failed to distribute organization key"),
+			},
+		)
+	}
+
+	return (
+		<SettingsRow
+			title="Organization key"
+			description="Lets members decrypt org-scoped project keys using a per-member wrapped copy of the organization private key. The server only stores public keys and wrapped copies."
+		>
+			{keypairLoading ? (
+				<Spinner />
+			) : !keypair ? (
+				<div className="space-y-2">
+					<p className="text-xs text-muted-foreground">
+						This organization has not initialized a client-side keypair yet.
+					</p>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={handleInitialize}
+						isLoading={ensureKeypair.isPending}
+					>
+						<KeyRound className="size-3.5" /> Initialize organization key
+					</Button>
+				</div>
+			) : (
+				<div className="space-y-2">
+					<p className="text-xs text-muted-foreground">
+						{ungranted > 0
+							? `${ungranted} member${ungranted === 1 ? "" : "s"} still need a wrapped copy of the organization private key.`
+							: "All members with vaults have a wrapped copy of the organization private key."}
+					</p>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={handleDistribute}
+						disabled={ungranted === 0}
+						isLoading={distributeKey.isPending}
+					>
+						<KeyRound className="size-3.5" /> Distribute org key
+					</Button>
+				</div>
+			)}
+		</SettingsRow>
+	)
+}
+
 // ── Members ──
 
 function MembersRow({ orgId }: { orgId: string }) {
 	const { data: membersData } = useQuery(orgMembersQueryOptions(orgId))
-	const members =
-		(membersData as { members?: { id: string; email: string; role: string }[] })?.members ?? []
+	const members = membersData?.members ?? []
 
 	return (
 		<SettingsRow
@@ -146,7 +233,7 @@ function MembersRow({ orgId }: { orgId: string }) {
 							key={member.id}
 							className="flex items-center justify-between rounded-md border border-border px-3 py-2"
 						>
-							<span className="text-sm">{member.email}</span>
+							<span className="text-sm">{member.user.email}</span>
 							<Badge variant={member.role === "owner" ? "primary" : "neutral"}>
 								{member.role === "owner" && <Crown className="mr-1 size-3" />}
 								{member.role}

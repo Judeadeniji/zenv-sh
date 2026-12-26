@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "#/lib/api-client"
-import { queryKeys, mutationKeys } from "#/lib/keys"
+import { mutationKeys, queryKeys } from "#/lib/keys"
 
 export function useKeyGrantMembers(projectId: string) {
 	return useQuery({
@@ -66,12 +66,14 @@ export function useCommitRotation() {
 			newWrappedProjectDek,
 			newProjectSalt,
 			newKeyGrants,
+			newOrgWrappedProjectVaultKey,
 		}: {
 			projectId: string
 			rotationId: string
 			newWrappedProjectDek: string
 			newProjectSalt: string
 			newKeyGrants: { user_id: string; wrapped_project_vault_key: string }[]
+			newOrgWrappedProjectVaultKey?: string
 		}) => {
 			const { data, error } = await api().POST(
 				"/projects/{projectID}/rotation/{rotationID}/commit",
@@ -81,6 +83,9 @@ export function useCommitRotation() {
 						new_wrapped_project_dek: newWrappedProjectDek,
 						new_project_salt: newProjectSalt,
 						new_key_grants: newKeyGrants,
+						...(newOrgWrappedProjectVaultKey
+							? { new_org_wrapped_project_vault_key: newOrgWrappedProjectVaultKey }
+							: {}),
 					},
 				},
 			)

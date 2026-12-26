@@ -12,6 +12,9 @@ export const queryKeys = {
 			["orgs", orgId, "members", params] as const,
 		invitations: (orgId: string, params?: Record<string, unknown>) =>
 			["orgs", orgId, "invitations", params] as const,
+		keypair: (orgId: string) => ["orgs", orgId, "keypair"] as const,
+		keyGrant: (orgId: string) => ["orgs", orgId, "key-grant"] as const,
+		keyGrants: (orgId: string) => ["orgs", orgId, "key-grants"] as const,
 	},
 	projects: {
 		list: (orgId: string, params?: Record<string, unknown>) => ["projects", orgId, params] as const,
@@ -66,8 +69,10 @@ export const mutationKeys = {
 		create: ["orgs", "create"] as const,
 		rename: ["orgs", "rename"] as const,
 		delete: ["orgs", "delete"] as const,
-		addMember: ["orgs", "add-member"] as const,
 		removeMember: ["orgs", "remove-member"] as const,
+		cancelInvitation: ["orgs", "cancel-invitation"] as const,
+		createKeypair: ["orgs", "create-keypair"] as const,
+		distributeKey: ["orgs", "distribute-key"] as const,
 	},
 	projects: {
 		create: ["projects", "create"] as const,

@@ -1,14 +1,14 @@
 import {
-	encrypt,
 	decrypt,
-	wrapKey,
-	wrapWithPublicKey,
+	encrypt,
 	generateKey,
 	generateSalt,
+	wrapKey,
+	wrapWithPublicKey,
 } from "@zenv-sh/amnesia"
-import { deriveKeysAsync } from "#/lib/derive-keys"
 import { api } from "#/lib/api-client"
-import { toBase64, fromBase64, pack } from "#/lib/encoding"
+import { deriveKeysAsync } from "#/lib/derive-keys"
+import { fromBase64, pack, toBase64 } from "#/lib/encoding"
 
 const ENVIRONMENTS = ["development", "staging", "production"]
 const BATCH_SIZE = 50
@@ -167,6 +167,27 @@ export async function rotateProjectDEK({
 			),
 		}))
 
+		// Preserve an org-scoped grant when the organization has a keypair.
+		// All members holding a wrapped org private key can unwrap it without
+		// needing a per-member project grant re-wrap.
+		let newOrgWrappedPVK: string | undefined
+		const { data: projectMeta, response: projectResp } = await api().GET("/projects/{projectID}", {
+			params: { path: { projectID: projectId } },
+		})
+		if (projectResp.ok && projectMeta?.organization_id) {
+			const { data: orgKeypair, response: keypairResp } = await api().GET("/orgs/{orgID}/keypair", {
+				params: { path: { orgID: projectMeta.organization_id } },
+			})
+			if (keypairResp.ok && orgKeypair?.public_key) {
+				newOrgWrappedPVK = toBase64(
+					wrapWithPublicKey(
+						new TextEncoder().encode(newProjectVaultKey),
+						fromBase64(orgKeypair.public_key),
+					),
+				)
+			}
+		}
+
 		// ── 6. Commit ──
 		const { error: commitErr } = await api().POST(
 			"/projects/{projectID}/rotation/{rotationID}/commit",
@@ -176,6 +197,7 @@ export async function rotateProjectDEK({
 					new_wrapped_project_dek: toBase64(wrappedProjectDEK),
 					new_project_salt: toBase64(newSalt),
 					new_key_grants: newKeyGrants,
+					...(newOrgWrappedPVK ? { new_org_wrapped_project_vault_key: newOrgWrappedPVK } : {}),
 				},
 			},
 		)

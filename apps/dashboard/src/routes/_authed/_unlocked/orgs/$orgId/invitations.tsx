@@ -1,25 +1,25 @@
-import { useState } from "react"
-import { createFileRoute } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
-import { z } from "zod"
+import { createFileRoute } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Button } from "#/components/ui/button"
-import { Badge } from "#/components/ui/badge"
+import type { InvitationStatus } from "better-auth/plugins"
+import { Clock, Mail, Trash2, UserPlus } from "lucide-react"
+import { useState } from "react"
+import { z } from "zod"
+import { DataTable } from "#/components/data-table"
+import { InviteMemberDialog } from "#/components/invite-member-dialog"
 import { Avatar } from "#/components/ui/avatar"
-import { Spinner } from "#/components/ui/spinner"
+import { Badge } from "#/components/ui/badge"
+import { Button } from "#/components/ui/button"
 import {
 	Sheet,
 	SheetContent,
+	SheetDescription,
 	SheetHeader,
 	SheetTitle,
-	SheetDescription,
 } from "#/components/ui/sheet"
-import { DataTable } from "#/components/data-table"
-import { InviteMemberDialog } from "#/components/invite-member-dialog"
-import { orgInvitationQueries, useRemoveMember } from "#/lib/queries/orgs"
-import { Mail, UserPlus, Trash2, Clock } from "lucide-react"
+import { Spinner } from "#/components/ui/spinner"
+import { orgInvitationQueries, useCancelInvitation } from "#/lib/queries/orgs"
 import { getInitials } from "#/lib/utils"
-import type { InvitationStatus } from "better-auth/plugins"
 
 const searchSchema = z
 	.object({
@@ -160,16 +160,17 @@ function InvitationsPage() {
  * Extracted Actions component to handle mutation logic cleanly within the table
  */
 function RowActions({ orgId, invitation }: { orgId: string; invitation: InvitationRow }) {
-	const removeMember = useRemoveMember()
+	const cancelInvitation = useCancelInvitation()
 	return (
 		<div className="text-right">
 			<Button
 				variant="ghost"
 				size="icon-sm"
 				className="text-muted-foreground hover:text-destructive"
+				disabled={invitation.status !== "pending"}
 				onClick={(e) => {
 					e.stopPropagation()
-					removeMember.mutate({ orgId, memberId: invitation.id })
+					cancelInvitation.mutate({ orgId, invitationId: invitation.id })
 				}}
 			>
 				<Trash2 className="size-3.5" />
@@ -188,7 +189,7 @@ interface InvitationDetailsSheetProps {
 }
 
 function InvitationDetailsSheet({ orgId, invitation, onClose }: InvitationDetailsSheetProps) {
-	const removeMember = useRemoveMember()
+	const cancelInvitation = useCancelInvitation()
 
 	return (
 		<Sheet
@@ -234,15 +235,16 @@ function InvitationDetailsSheet({ orgId, invitation, onClose }: InvitationDetail
 							<Button
 								variant="danger"
 								size="sm"
+								disabled={invitation.status !== "pending"}
 								onClick={() => {
-									removeMember.mutate(
-										{ orgId, memberId: invitation.id },
+									cancelInvitation.mutate(
+										{ orgId, invitationId: invitation.id },
 										{
 											onSuccess: () => onClose(),
 										},
 									)
 								}}
-								isLoading={removeMember.isPending}
+								isLoading={cancelInvitation.isPending}
 							>
 								<Trash2 /> Revoke Invitation
 							</Button>
