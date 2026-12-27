@@ -126,4 +126,30 @@ describe("useCreateOrg", () => {
 		})
 		expect(mocks.deleteOrg).not.toHaveBeenCalled()
 	})
+
+	it("reconciles an existing organization for the same run instead of creating a duplicate", async () => {
+		mocks.listOrgs.mockResolvedValue({
+			data: [
+				{
+					id: "org-existing",
+					name: "Acme",
+					metadata: { "__zenv-org": true, run_id: "run-1" },
+				},
+			],
+			error: null,
+		})
+		mocks.get.mockResolvedValue({
+			data: { public_key: "abc", has_grant: true },
+			error: undefined,
+			response: { ok: true, status: 200 },
+		})
+
+		const { result } = renderHook(() => useCreateOrg(), { wrapper: createWrapper() })
+
+		await expect(
+			result.current.mutateAsync({ name: "Acme", runId: "run-1" }),
+		).resolves.toMatchObject({ id: "org-existing" })
+		expect(mocks.createOrg).not.toHaveBeenCalled()
+		expect(mocks.deleteOrg).not.toHaveBeenCalled()
+	})
 })
