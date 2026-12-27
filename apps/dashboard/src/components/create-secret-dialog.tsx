@@ -178,7 +178,7 @@ export function CreateSecretDialog({ projectId, trigger }: CreateSecretDialogPro
 				if (!v) resetDialog()
 			}}
 		>
-			<DialogTrigger render={trigger} nativeButton={false} />
+			<DialogTrigger render={trigger} nativeButton={true} />
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>Add a secret</DialogTitle>

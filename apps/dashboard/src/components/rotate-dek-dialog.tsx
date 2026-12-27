@@ -104,7 +104,7 @@ export function RotateDEKDialog({ projectId, trigger }: RotateDEKDialogProps) {
 
 	return (
 		<Dialog open={open} onOpenChange={handleClose}>
-			<DialogTrigger render={trigger} nativeButton={false} />
+			<DialogTrigger render={trigger} nativeButton={true} />
 			<DialogContent>
 				{step === "confirm" && (
 					<>

@@ -11,13 +11,15 @@ import {
 } from "#/components/ui/card"
 import { Alert, AlertDescription } from "#/components/ui/alert"
 import { generateRecoveryKitPDF } from "#/lib/recovery-pdf"
-import { Download, ShieldCheck, AlertTriangle } from "lucide-react"
+import { Download, ShieldCheck, AlertTriangle, AlertCircle } from "lucide-react"
 
 interface RecoveryKitModalProps {
 	email: string
 	mnemonic: string
 	onConfirm: () => void
 	onDisableRecovery?: () => void
+	isLoading?: boolean
+	error?: string | null
 }
 
 export function RecoveryKitModal({
@@ -25,6 +27,8 @@ export function RecoveryKitModal({
 	mnemonic,
 	onConfirm,
 	onDisableRecovery,
+	isLoading,
+	error,
 }: RecoveryKitModalProps) {
 	const [downloaded, setDownloaded] = useState(false)
 	const [confirmed, setConfirmed] = useState(false)
@@ -82,6 +86,13 @@ export function RecoveryKitModal({
 									))}
 								</div>
 
+								{error && (
+									<Alert variant="danger" className="mt-4">
+										<AlertCircle />
+										<AlertDescription>{error}</AlertDescription>
+									</Alert>
+								)}
+
 								<Button variant="outline" onClick={handleDownload} className="mt-4 w-full">
 									<Download />
 									Download Recovery Kit PDF
@@ -105,7 +116,8 @@ export function RecoveryKitModal({
 								<Button
 									variant="solid"
 									onClick={onConfirm}
-									disabled={!downloaded || !confirmed}
+									disabled={!downloaded || !confirmed || isLoading}
+									isLoading={isLoading}
 									className="mt-4 w-full"
 								>
 									Continue to dashboard

@@ -1,7 +1,10 @@
 import { createFileRoute, Navigate, Outlet, redirect } from "@tanstack/react-router"
 import { useRef } from "react"
 import { useAuthStore } from "#/lib/stores/auth"
-import { orgsQueryOptions } from "#/lib/queries/orgs"
+import {
+	onboardingQueryOptions,
+	onboardingStepPath,
+} from "#/lib/queries/onboarding"
 import { preferencesQueryOptions } from "#/lib/queries/preferences"
 import { usePreferencesSync } from "#/lib/hooks/use-preferences-sync"
 import { SidebarProvider, SidebarInset } from "#/components/ui/sidebar"
@@ -18,18 +21,22 @@ export const Route = createFileRoute("/_authed/_unlocked")({
 			if (!crypto) {
 				throw redirect({
 					to: "/unlock",
-					search: { redirect: location.pathname },
-					hash: location.hash,
+					search: { redirect: location.href },
 				})
 			}
 		}
 
-		// Onboarding guard — redirect to onboarding if user has zero orgs
-		// (skip if already on onboarding to avoid loop)
-		if (location.pathname !== "/onboarding") {
-			const orgs = await context.queryClient.ensureQueryData(orgsQueryOptions())
-			if (orgs.length > 0) return
-			throw redirect({ to: "/onboarding" })
+		// Onboarding guard is driven by the server-side onboarding state (not
+		// org count) so every step is canonical and resumable.
+		const state = await context.queryClient.ensureQueryData(onboardingQueryOptions())
+		const canonical = onboardingStepPath(state.step)
+		const isOnboardingPath =
+			location.pathname === "/onboarding" || location.pathname.startsWith("/onboarding/")
+
+		if (state.step === "done") {
+			if (isOnboardingPath) throw redirect({ to: "/" })
+		} else if (!isOnboardingPath) {
+			throw redirect({ href: canonical })
 		}
 
 		// Prefetch preferences so they're ready for hydration.
@@ -45,15 +52,19 @@ export const Route = createFileRoute("/_authed/_unlocked")({
  */
 function UnlockedLayout() {
 	const crypto = useAuthStore((s) => s.crypto)
-	// Snapshot path at mount time. useLocation() is reactive and would update
-	// to "/unlock" mid-navigation, causing the redirect destination to overwrite
-	// itself and produce /unlock?redirect=%2Funlock.
-	const savedPath = useRef(typeof window !== "undefined" ? window.location.pathname : "/")
+	// Snapshot the full URL at mount time. useLocation() is reactive and would
+	// update to "/unlock" mid-navigation, causing the redirect destination to
+	// overwrite itself and produce /unlock?redirect=%2Funlock.
+	const savedHref = useRef(
+		typeof window !== "undefined"
+			? `${window.location.pathname}${window.location.search}${window.location.hash}`
+			: "/",
+	)
 
 	// Guards the initial page-load / hydration case.
 	// beforeLoad only runs on navigations, not on SSR hydration.
 	if (!crypto) {
-		return <Navigate to="/unlock" search={{ redirect: savedPath.current }} />
+		return <Navigate to="/unlock" search={{ redirect: savedHref.current }} />
 	}
 
 	return <UnlockedLayoutInner />

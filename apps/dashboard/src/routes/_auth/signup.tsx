@@ -19,12 +19,15 @@ import {
 import { Separator } from "#/components/ui/separator"
 import { GitHubIcon, GoogleIcon } from "#/components/oauth-icons"
 import { authClient } from "#/lib/auth-client"
-import { storageKeys, mutationKeys } from "#/lib/keys"
+import { storageKeys, mutationKeys, queryKeys } from "#/lib/keys"
 import { signupSchema, type SignupInput } from "#/lib/schemas/auth"
+import { patchOnboarding } from "#/lib/queries/onboarding"
+import { useQueryClient } from "@tanstack/react-query"
 import { AlertCircle, ArrowRight, Quote } from "lucide-react"
 
 const searchSchema = z.object({
 	invite: z.string().optional(),
+	redirect: z.string().optional(),
 })
 
 export const Route = createFileRoute("/_auth/signup")({
@@ -34,7 +37,8 @@ export const Route = createFileRoute("/_auth/signup")({
 
 function SignupPage() {
 	const navigate = useNavigate()
-	const { invite } = Route.useSearch()
+	const qc = useQueryClient()
+	const { invite, redirect } = Route.useSearch()
 
 	const form = useForm<SignupInput>({
 		resolver: zodResolver(signupSchema),
@@ -46,11 +50,25 @@ function SignupPage() {
 		mutationFn: async (data: SignupInput) => {
 			const result = await authClient.signUp.email(data)
 			if (result.error) throw new Error(result.error.message ?? "Sign up failed")
+			if (invite) {
+				try {
+					const state = await patchOnboarding({ invitation_id: invite })
+					qc.setQueryData(queryKeys.onboarding, state)
+				} catch {
+					// The invitation will be reconciled by /join/$token if needed.
+				}
+			}
 			return result.data
 		},
 		onSuccess: () => {
 			if (invite) {
-				sessionStorage.setItem(storageKeys.inviteToken, invite)
+				try {
+					sessionStorage.setItem(storageKeys.inviteToken, invite)
+				} catch {
+					// ignore
+				}
+				navigate({ to: "/vault-setup", search: { invite } })
+				return
 			}
 			navigate({ to: "/" })
 		},
@@ -58,11 +76,17 @@ function SignupPage() {
 
 	const handleOAuth = (provider: "github" | "google") => {
 		if (invite) {
-			sessionStorage.setItem(storageKeys.inviteToken, invite)
+			try {
+				sessionStorage.setItem(storageKeys.inviteToken, invite)
+			} catch {
+				// ignore
+			}
 		}
 		authClient.signIn.social({
 			provider,
-			callbackURL: window.location.origin,
+			callbackURL: invite
+				? `${window.location.origin}/join/${encodeURIComponent(invite)}`
+				: window.location.origin,
 		})
 	}
 
@@ -179,7 +203,11 @@ function SignupPage() {
 
 								<div className="border-t border-border bg-muted/30 px-6 py-3 text-center text-xs text-muted-foreground">
 									Already have an account?{" "}
-									<Link to="/login" className="font-medium text-primary hover:underline">
+									<Link
+										to="/login"
+										search={{ invite, redirect }}
+										className="font-medium text-primary hover:underline"
+									>
 										Sign in
 									</Link>
 								</div>

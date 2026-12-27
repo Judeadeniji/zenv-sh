@@ -115,6 +115,9 @@ func ensureAdditiveMigrations(ctx context.Context, db *sql.DB) error {
 	if err := ensureOrgKeySchema(ctx, db); err != nil {
 		return err
 	}
+	if err := ensureOnboardingSchema(ctx, db); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -172,6 +175,36 @@ func ensureOrgKeySchema(ctx context.Context, db *sql.DB) error {
 	for i, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("ensure org key schema step %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// ensureOnboardingSchema brings reused test containers up to migration 0007.
+func ensureOnboardingSchema(ctx context.Context, db *sql.DB) error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS onboarding_states (
+			id                  UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+			user_id             UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+			run_id              UUID NOT NULL DEFAULT gen_random_uuid(),
+			invitation_id       TEXT,
+			org_id              UUID REFERENCES organizations(id) ON DELETE SET NULL,
+			pending_project_id  UUID,
+			project_id          UUID REFERENCES projects(id) ON DELETE SET NULL,
+			project_skipped     BOOLEAN NOT NULL DEFAULT false,
+			import_skipped      BOOLEAN NOT NULL DEFAULT false,
+			import_completed_at TIMESTAMPTZ,
+			completed_at        TIMESTAMPTZ,
+			created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_onboarding_states_user_id ON onboarding_states(user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_onboarding_states_org_id ON onboarding_states(org_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_onboarding_states_project_id ON onboarding_states(project_id)`,
+	}
+	for i, stmt := range statements {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure onboarding schema step %d: %w", i, err)
 		}
 	}
 	return nil

@@ -50,6 +50,20 @@
       "when": 1780100000003,
       "tag": "0006_zero_knowledge_org_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1780100000004,
+      "tag": "0007_resumable_onboarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1780100000005,
+      "tag": "0008_backfill_onboarding_states",
+      "breakpoints": true
     }
   ]
 }

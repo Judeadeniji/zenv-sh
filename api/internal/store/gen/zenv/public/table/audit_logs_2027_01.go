@@ -11,9 +11,9 @@ import (
 	"github.com/go-jet/jet/v2/postgres"
 )
 
-var AuditLogs202605 = newAuditLogs202605Table("public", "audit_logs_2026_05", "")
+var AuditLogs202701 = newAuditLogs202701Table("public", "audit_logs_2027_01", "")
 
-type auditLogs202605Table struct {
+type auditLogs202701Table struct {
 	postgres.Table
 
 	// Columns
@@ -34,40 +34,40 @@ type auditLogs202605Table struct {
 	DefaultColumns postgres.ColumnList
 }
 
-type AuditLogs202605Table struct {
-	auditLogs202605Table
+type AuditLogs202701Table struct {
+	auditLogs202701Table
 
-	EXCLUDED auditLogs202605Table
+	EXCLUDED auditLogs202701Table
 }
 
-// AS creates new AuditLogs202605Table with assigned alias
-func (a AuditLogs202605Table) AS(alias string) *AuditLogs202605Table {
-	return newAuditLogs202605Table(a.SchemaName(), a.TableName(), alias)
+// AS creates new AuditLogs202701Table with assigned alias
+func (a AuditLogs202701Table) AS(alias string) *AuditLogs202701Table {
+	return newAuditLogs202701Table(a.SchemaName(), a.TableName(), alias)
 }
 
-// Schema creates new AuditLogs202605Table with assigned schema name
-func (a AuditLogs202605Table) FromSchema(schemaName string) *AuditLogs202605Table {
-	return newAuditLogs202605Table(schemaName, a.TableName(), a.Alias())
+// Schema creates new AuditLogs202701Table with assigned schema name
+func (a AuditLogs202701Table) FromSchema(schemaName string) *AuditLogs202701Table {
+	return newAuditLogs202701Table(schemaName, a.TableName(), a.Alias())
 }
 
-// WithPrefix creates new AuditLogs202605Table with assigned table prefix
-func (a AuditLogs202605Table) WithPrefix(prefix string) *AuditLogs202605Table {
-	return newAuditLogs202605Table(a.SchemaName(), prefix+a.TableName(), a.TableName())
+// WithPrefix creates new AuditLogs202701Table with assigned table prefix
+func (a AuditLogs202701Table) WithPrefix(prefix string) *AuditLogs202701Table {
+	return newAuditLogs202701Table(a.SchemaName(), prefix+a.TableName(), a.TableName())
 }
 
-// WithSuffix creates new AuditLogs202605Table with assigned table suffix
-func (a AuditLogs202605Table) WithSuffix(suffix string) *AuditLogs202605Table {
-	return newAuditLogs202605Table(a.SchemaName(), a.TableName()+suffix, a.TableName())
+// WithSuffix creates new AuditLogs202701Table with assigned table suffix
+func (a AuditLogs202701Table) WithSuffix(suffix string) *AuditLogs202701Table {
+	return newAuditLogs202701Table(a.SchemaName(), a.TableName()+suffix, a.TableName())
 }
 
-func newAuditLogs202605Table(schemaName, tableName, alias string) *AuditLogs202605Table {
-	return &AuditLogs202605Table{
-		auditLogs202605Table: newAuditLogs202605TableImpl(schemaName, tableName, alias),
-		EXCLUDED:             newAuditLogs202605TableImpl("", "excluded", ""),
+func newAuditLogs202701Table(schemaName, tableName, alias string) *AuditLogs202701Table {
+	return &AuditLogs202701Table{
+		auditLogs202701Table: newAuditLogs202701TableImpl(schemaName, tableName, alias),
+		EXCLUDED:             newAuditLogs202701TableImpl("", "excluded", ""),
 	}
 }
 
-func newAuditLogs202605TableImpl(schemaName, tableName, alias string) auditLogs202605Table {
+func newAuditLogs202701TableImpl(schemaName, tableName, alias string) auditLogs202701Table {
 	var (
 		IDColumn         = postgres.StringColumn("id")
 		ProjectIDColumn  = postgres.StringColumn("project_id")
@@ -81,11 +81,11 @@ func newAuditLogs202605TableImpl(schemaName, tableName, alias string) auditLogs2
 		MetadataColumn   = postgres.StringColumn("metadata")
 		CreatedAtColumn  = postgres.TimestampzColumn("created_at")
 		allColumns       = postgres.ColumnList{IDColumn, ProjectIDColumn, UserIDColumn, TokenIDColumn, ActionColumn, SecretHashColumn, IPColumn, UserAgentColumn, ResultColumn, MetadataColumn, CreatedAtColumn}
-		mutableColumns   = postgres.ColumnList{IDColumn, ProjectIDColumn, UserIDColumn, TokenIDColumn, ActionColumn, SecretHashColumn, IPColumn, UserAgentColumn, ResultColumn, MetadataColumn, CreatedAtColumn}
+		mutableColumns   = postgres.ColumnList{ProjectIDColumn, UserIDColumn, TokenIDColumn, ActionColumn, SecretHashColumn, IPColumn, UserAgentColumn, ResultColumn, MetadataColumn}
 		defaultColumns   = postgres.ColumnList{IDColumn, ResultColumn, CreatedAtColumn}
 	)
 
-	return auditLogs202605Table{
+	return auditLogs202701Table{
 		Table: postgres.NewTable(schemaName, tableName, alias, allColumns...),
 
 		//Columns

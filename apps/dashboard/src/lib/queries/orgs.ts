@@ -149,13 +149,115 @@ export function orgKeyGrantsQueryOptions(orgId: string) {
 	})
 }
 
+interface OrgKeypairUpload {
+	public_key: string
+	wrapped_org_private_key: string
+}
+
+function readOrgMetadata(metadata: unknown): Record<string, unknown> {
+	if (metadata && typeof metadata === "object") return metadata as Record<string, unknown>
+	if (typeof metadata === "string") {
+		try {
+			const parsed: unknown = JSON.parse(metadata)
+			if (parsed && typeof parsed === "object") return parsed as Record<string, unknown>
+		} catch {
+			// Ignore malformed metadata — treat as absent.
+		}
+	}
+	return {}
+}
+
+/** Find an organization created by a prior attempt of this onboarding run. */
+async function findOrgByRunId(runId: string) {
+	const { data, error } = await authClient.organization.list()
+	if (error || !data) {
+		throw new Error(error?.message || "Failed to check existing organizations")
+	}
+	return data.find((org) => {
+		const metadata = readOrgMetadata(org.metadata)
+		return metadata["__zenv-org"] === true && metadata["run_id"] === runId
+	})
+}
+
+/**
+ * Ensure an organization has a client-generated keypair uploaded.
+ *
+ * GET is checked first so retries are idempotent: if a prior attempt already
+ * uploaded the keypair we leave it alone; if the keypair is missing (404) we
+ * upload the supplied material or generate a fresh pair. A 409 on upload means
+ * a concurrent request won the race, which is also treated as success.
+ */
+async function ensureOrgKeypair(
+	orgId: string,
+	existingMaterial?: OrgKeypairUpload,
+): Promise<OrgKeypair> {
+	const { crypto } = useAuthStore.getState()
+	if (!crypto) throw new Error("Vault must be unlocked")
+
+	const {
+		data: existing,
+		error: getErr,
+		response: getResponse,
+	} = await api().GET("/orgs/{orgID}/keypair", { params: { path: { orgID: orgId } } })
+	if (getResponse.ok && existing?.public_key) {
+		return { public_key: existing.public_key, has_grant: !!existing.has_grant }
+	}
+	if (getResponse.status !== 404) {
+		throw new Error(
+			(getErr as { error?: string })?.error ||
+				`Failed to check organization keypair (HTTP ${getResponse.status})`,
+		)
+	}
+
+	let material = existingMaterial
+	if (!material) {
+		const { publicKey, privateKey } = generateKeypair()
+		const wrappedOrgPrivateKey = wrapWithPublicKey(privateKey, crypto.publicKey)
+		privateKey.fill(0)
+		material = {
+			public_key: toBase64(publicKey),
+			wrapped_org_private_key: toBase64(wrappedOrgPrivateKey),
+		}
+	}
+
+	const {
+		data,
+		error: createErr,
+		response: createResponse,
+	} = await api().POST("/orgs/{orgID}/keypair", {
+		params: { path: { orgID: orgId } },
+		body: material,
+	})
+	if (createResponse.status === 409) {
+		return { public_key: material.public_key, has_grant: true }
+	}
+	if (createErr || !createResponse.ok || !data) {
+		throw new Error(
+			(createErr as { error?: string })?.error ||
+				`Failed to initialize organization keypair (HTTP ${createResponse.status})`,
+		)
+	}
+	return data as OrgKeypair
+}
+
 export function useCreateOrg() {
 	const qc = useQueryClient()
 	return useMutation({
 		mutationKey: mutationKeys.orgs.create,
-		mutationFn: async ({ name }: { name: string }) => {
+		mutationFn: async ({ name, runId }: { name: string; runId?: string }) => {
 			const { crypto } = useAuthStore.getState()
 			if (!crypto) throw new Error("Vault must be unlocked")
+
+			// Reconcile a previous attempt for this onboarding run. The org may
+			// exist even if the create response was lost; finish its keypair if
+			// needed instead of creating a duplicate organization.
+			if (runId) {
+				const existing = await findOrgByRunId(runId)
+				if (existing) {
+					await ensureOrgKeypair(existing.id)
+					return existing
+				}
+			}
 
 			// Generate the organization keypair client-side before creating the
 			// organization; only the public key and the creator's wrapped private
@@ -166,32 +268,24 @@ export function useCreateOrg() {
 			const publicKeyB64 = toBase64(publicKey)
 			const wrappedOrgPrivateKeyB64 = toBase64(wrappedOrgPrivateKey)
 
+			const metadata: Record<string, unknown> = {
+				"__zenv-org": true,
+			}
+			if (runId) metadata.run_id = runId
+
 			const { data, error } = await authClient.organization.create({
 				name,
 				slug: slugify(name),
-				metadata: {
-					"__zenv-org": true,
-				},
+				metadata,
 			})
 			if (error || !data) throw new Error(error?.message || "Failed to create organization")
 
 			let keypairFailure: string | null = null
 			try {
-				const { error: keyErr, response: keypairResponse } = await api().POST(
-					"/orgs/{orgID}/keypair",
-					{
-						params: { path: { orgID: data.id } },
-						body: {
-							public_key: publicKeyB64,
-							wrapped_org_private_key: wrappedOrgPrivateKeyB64,
-						},
-					},
-				)
-				if (keyErr || !keypairResponse.ok) {
-					keypairFailure =
-						(keyErr as { error?: string })?.error ||
-						`Failed to initialize organization keypair (HTTP ${keypairResponse.status})`
-				}
+				await ensureOrgKeypair(data.id, {
+					public_key: publicKeyB64,
+					wrapped_org_private_key: wrappedOrgPrivateKeyB64,
+				})
 			} catch (err) {
 				keypairFailure =
 					err instanceof Error ? err.message : "Failed to initialize organization keypair"
@@ -236,43 +330,8 @@ export function useEnsureOrgKeypair() {
 	return useMutation({
 		mutationKey: mutationKeys.orgs.createKeypair,
 		mutationFn: async ({ orgId }: { orgId: string }) => {
-			const { crypto } = useAuthStore.getState()
-			if (!crypto) throw new Error("Vault must be unlocked")
-
-			const {
-				data: existing,
-				error: getErr,
-				response,
-			} = await api().GET("/orgs/{orgID}/keypair", { params: { path: { orgID: orgId } } })
-			if (response.ok && existing?.public_key) return existing as OrgKeypair
-			if (response.status !== 404 && getErr) {
-				throw new Error(
-					(getErr as { error?: string })?.error || "Failed to check organization keypair",
-				)
-			}
-
-			const { publicKey, privateKey } = generateKeypair()
-			const wrappedOrgPrivateKey = wrapWithPublicKey(privateKey, crypto.publicKey)
-			privateKey.fill(0)
-
-			const {
-				data,
-				error,
-				response: createResponse,
-			} = await api().POST("/orgs/{orgID}/keypair", {
-				params: { path: { orgID: orgId } },
-				body: {
-					public_key: toBase64(publicKey),
-					wrapped_org_private_key: toBase64(wrappedOrgPrivateKey),
-				},
-			})
-			if (createResponse.status === 409) return null
-			if (error || !data) {
-				throw new Error(
-					(error as { error?: string })?.error || "Failed to initialize organization keypair",
-				)
-			}
-			return data as OrgKeypair
+			const result = await ensureOrgKeypair(orgId)
+			return result
 		},
 		onSuccess: async (_, { orgId }) => {
 			await qc.invalidateQueries({ queryKey: queryKeys.orgs.keypair(orgId) })

@@ -227,12 +227,6 @@ func (h *AuthHandler) SetupVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Use HasIdentity from session (set by LEFT JOIN in RequireSession) to avoid a round trip.
-	if sess.HasIdentity {
-		writeJSON(w, http.StatusConflict, ErrorResponse{Error: "vault already set up for this account"})
-		return
-	}
-
 	salt, err := decodeBase64Field(req.Salt, "salt")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid base64 in salt"})
@@ -241,6 +235,36 @@ func (h *AuthHandler) SetupVault(w http.ResponseWriter, r *http.Request) {
 	authKeyHash, err := decodeBase64Field(req.AuthKeyHash, "auth_key_hash")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid base64 in auth_key_hash"})
+		return
+	}
+
+	// Idempotent retry: if a vault already exists, allow the exact same vault
+	// (matching auth_key_hash proof) to re-confirm setup and unlock the session.
+	// This lets a client retry after a lost response without rotating keys.
+	if sess.HasIdentity {
+		var existing model.Identities
+		err := SELECT(table.Identities.ID, table.Identities.AuthKeyHash).
+			FROM(table.Identities).
+			WHERE(table.Identities.IdentityID.EQ(UUID(userID))).
+			Query(h.db, &existing)
+		if err != nil {
+			if errors.Is(err, qrm.ErrNoRows) {
+				writeJSON(w, http.StatusConflict, ErrorResponse{Error: "vault already set up for this account"})
+				return
+			}
+			slog.Error("setup-vault: load existing identity", "error", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to set up vault"})
+			return
+		}
+		if subtle.ConstantTimeCompare(existing.AuthKeyHash, authKeyHash) != 1 {
+			writeJSON(w, http.StatusConflict, ErrorResponse{Error: "vault already set up for this account"})
+			return
+		}
+		h.markVaultUnlocked(r)
+		writeJSON(w, http.StatusCreated, SetupVaultResponse{
+			UserID:             existing.ID.String(),
+			VaultSetupComplete: true,
+		})
 		return
 	}
 	wrappedDEK, err := decodeBase64Field(req.WrappedDEK, "wrapped_dek")
@@ -297,26 +321,50 @@ func (h *AuthHandler) SetupVault(w http.ResponseWriter, r *http.Request) {
 		now,
 		now,
 	).Exec(h.db); err != nil {
+		// Handle a concurrent retry that inserted the identity first: if the
+		// stored proof matches this request, treat it as a successful retry.
+		var existing model.Identities
+		if lookupErr := SELECT(table.Identities.ID, table.Identities.AuthKeyHash).
+			FROM(table.Identities).
+			WHERE(table.Identities.IdentityID.EQ(UUID(userID))).
+			Query(h.db, &existing); lookupErr == nil {
+			if subtle.ConstantTimeCompare(existing.AuthKeyHash, authKeyHash) == 1 {
+				h.markVaultUnlocked(r)
+				writeJSON(w, http.StatusCreated, SetupVaultResponse{
+					UserID:             existing.ID.String(),
+					VaultSetupComplete: true,
+				})
+				return
+			}
+			writeJSON(w, http.StatusConflict, ErrorResponse{Error: "vault already set up for this account"})
+			return
+		}
 		slog.Error("setup-vault: insert identity", "error", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to set up vault"})
 		return
 	}
 
-	cookie, _ := r.Cookie(middleware.IdentitySessionCookieSecure)
-	if cookie == nil || cookie.Value == "" {
-		cookie, _ = r.Cookie(middleware.IdentitySessionCookie)
-	}
-	if cookie != nil {
-		sessionToken := strings.Split(cookie.Value, ".")[0]
-		if err := h.identity.SetVaultUnlocked(r.Context(), sessionToken, time.Now().Add(24*time.Hour)); err != nil {
-			slog.Error("setup-vault: set vault unlocked", "error", err)
-		}
-	}
+	h.markVaultUnlocked(r)
 
 	writeJSON(w, http.StatusCreated, SetupVaultResponse{
 		UserID:             identityID.String(),
 		VaultSetupComplete: true,
 	})
+}
+
+// markVaultUnlocked marks the current identity session as vault-unlocked.
+func (h *AuthHandler) markVaultUnlocked(r *http.Request) {
+	cookie, _ := r.Cookie(middleware.IdentitySessionCookieSecure)
+	if cookie == nil || cookie.Value == "" {
+		cookie, _ = r.Cookie(middleware.IdentitySessionCookie)
+	}
+	if cookie == nil {
+		return
+	}
+	sessionToken := strings.Split(cookie.Value, ".")[0]
+	if err := h.identity.SetVaultUnlocked(r.Context(), sessionToken, time.Now().Add(24*time.Hour)); err != nil {
+		slog.Error("setup-vault: set vault unlocked", "error", err)
+	}
 }
 
 // --- Me ---

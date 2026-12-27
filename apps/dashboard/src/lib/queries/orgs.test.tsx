@@ -11,7 +11,9 @@ import { useCreateOrg } from "./orgs"
 const mocks = vi.hoisted(() => ({
 	createOrg: vi.fn(),
 	deleteOrg: vi.fn(),
+	get: vi.fn(),
 	post: vi.fn(),
+	listOrgs: vi.fn().mockResolvedValue({ data: [], error: null }),
 }))
 
 vi.mock("../auth-client", () => ({
@@ -19,12 +21,13 @@ vi.mock("../auth-client", () => ({
 		organization: {
 			create: mocks.createOrg,
 			delete: mocks.deleteOrg,
+			list: mocks.listOrgs,
 		},
 	},
 }))
 
 vi.mock("#/lib/api-client", () => ({
-	api: () => ({ POST: mocks.post }),
+	api: () => ({ GET: mocks.get, POST: mocks.post }),
 }))
 
 function createWrapper() {
@@ -46,6 +49,12 @@ describe("useCreateOrg", () => {
 			error: null,
 		})
 		mocks.deleteOrg.mockResolvedValue({ data: "org-1", error: null })
+		mocks.get.mockResolvedValue({
+			data: undefined,
+			error: { error: "not found" },
+			response: { ok: false, status: 404 },
+		})
+		mocks.listOrgs.mockResolvedValue({ data: [], error: null })
 
 		const { publicKey, privateKey } = generateKeypair()
 		useAuthStore.setState({

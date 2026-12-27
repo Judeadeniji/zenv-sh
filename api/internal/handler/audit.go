@@ -16,9 +16,9 @@ import (
 
 	"github.com/Judeadeniji/zenv-sh/api/internal/audit"
 	"github.com/Judeadeniji/zenv-sh/api/internal/middleware"
-	"github.com/Judeadeniji/zenv-sh/api/internal/user_lookup"
 	"github.com/Judeadeniji/zenv-sh/api/internal/store/gen/zenv/public/model"
 	"github.com/Judeadeniji/zenv-sh/api/internal/store/gen/zenv/public/table"
+	"github.com/Judeadeniji/zenv-sh/api/internal/user_lookup"
 )
 
 // AuditHandler handles audit log query endpoints.
@@ -288,7 +288,7 @@ func (h *AuditHandler) Export(w http.ResponseWriter, r *http.Request) {
 
 	for _, l := range logs {
 		csvWriter.Write([]string{
-			uuidPtrStr(l.ID),
+			l.ID.String(),
 			uuidPtrStr(l.ProjectID),
 			uuidPtrStr(l.UserID),
 			uuidPtrStr(l.TokenID),
@@ -305,7 +305,7 @@ func (h *AuditHandler) Export(w http.ResponseWriter, r *http.Request) {
 
 func auditModelToEntry(l model.AuditLogs) AuditLogEntry {
 	e := AuditLogEntry{
-		ID:        uuidPtrStr(l.ID),
+		ID:        l.ID.String(),
 		Action:    l.Action,
 		Result:    l.Result,
 		CreatedAt: l.CreatedAt.Format(time.RFC3339),

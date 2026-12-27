@@ -81,7 +81,7 @@ func newAuditLogsTableImpl(schemaName, tableName, alias string) auditLogsTable {
 		MetadataColumn   = postgres.StringColumn("metadata")
 		CreatedAtColumn  = postgres.TimestampzColumn("created_at")
 		allColumns       = postgres.ColumnList{IDColumn, ProjectIDColumn, UserIDColumn, TokenIDColumn, ActionColumn, SecretHashColumn, IPColumn, UserAgentColumn, ResultColumn, MetadataColumn, CreatedAtColumn}
-		mutableColumns   = postgres.ColumnList{IDColumn, ProjectIDColumn, UserIDColumn, TokenIDColumn, ActionColumn, SecretHashColumn, IPColumn, UserAgentColumn, ResultColumn, MetadataColumn, CreatedAtColumn}
+		mutableColumns   = postgres.ColumnList{ProjectIDColumn, UserIDColumn, TokenIDColumn, ActionColumn, SecretHashColumn, IPColumn, UserAgentColumn, ResultColumn, MetadataColumn}
 		defaultColumns   = postgres.ColumnList{IDColumn, ResultColumn, CreatedAtColumn}
 	)
 

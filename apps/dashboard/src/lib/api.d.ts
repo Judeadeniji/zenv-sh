@@ -1430,6 +1430,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            responses: {
+                /** @description Returns the current onboarding step and state for the authenticated user */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.OnboardingStateResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["api_internal_handler.OnboardingPatchRequest"];
+                };
+            };
+            responses: {
+                /** @description Updates onboarding state and returns the current canonical state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api_internal_handler.OnboardingStateResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        trace?: never;
+    };
     "/orgs/{orgID}/key-grant": {
         parameters: {
             query?: never;
@@ -4870,6 +4927,8 @@ export interface components {
             grant_scope?: string;
             name?: string;
             organization_id?: string;
+            /** @description client-generated UUID for idempotent retries */
+            project_id?: string;
             /** @description base64 — generated client-side */
             project_salt?: string;
             /** @description base64 — Project DEK wrapped with Project KEK */
@@ -5006,6 +5065,27 @@ export interface components {
             per_page?: number;
             total?: number;
             total_pages?: number;
+        };
+        "api_internal_handler.OnboardingPatchRequest": {
+            import_completed_at?: string;
+            import_skipped?: boolean;
+            invitation_id?: string;
+            org_id?: string;
+            pending_project_id?: string;
+            project_id?: string;
+            project_skipped?: boolean;
+        };
+        "api_internal_handler.OnboardingStateResponse": {
+            completed?: boolean;
+            import_completed_at?: string;
+            import_skipped?: boolean;
+            invitation_id?: string;
+            org_id?: string;
+            pending_project_id?: string;
+            project_id?: string;
+            project_skipped?: boolean;
+            run_id?: string;
+            step?: string;
         };
         "api_internal_handler.OrgKeyGrantMember": {
             email?: string;

@@ -1,5 +1,6 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { createFileRoute, Link, useNavigate, useParams } from "@tanstack/react-router"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { createFileRoute, Link, redirect, useNavigate, useParams } from "@tanstack/react-router"
+import { z } from "zod"
 import { AlertCircle, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription } from "#/components/ui/alert"
@@ -14,9 +15,53 @@ import {
 } from "#/components/ui/card"
 import { Spinner } from "#/components/ui/spinner"
 import { authClient } from "#/lib/auth-client"
+import { meQueryOptions } from "#/lib/queries/auth"
+import {
+	onboardingQueryOptions,
+	onboardingStepPath,
+	patchOnboarding,
+} from "#/lib/queries/onboarding"
 import { mutationKeys, queryKeys, storageKeys } from "#/lib/keys"
+import { safeRedirectPath } from "#/lib/redirect"
+
+const searchSchema = z.object({
+	redirect: z.string().optional(),
+})
 
 export const Route = createFileRoute("/join/$token")({
+	validateSearch: searchSchema,
+	beforeLoad: async ({ context, params }) => {
+		const token = params.token
+		const me = await context.queryClient.fetchQuery(meQueryOptions).catch(() => null)
+		if (!me) {
+			throw redirect({
+				to: "/signup",
+				search: { invite: token },
+			})
+		}
+
+		const state = await context.queryClient.ensureQueryData(onboardingQueryOptions())
+		if (!state.completed && state.step !== "done") {
+			// Non-completed users record the invitation and resume the
+			// canonical onboarding step. The invitation is accepted later on
+			// the dedicated onboarding invite step.
+			try {
+				const next = await patchOnboarding({ invitation_id: token })
+				context.queryClient.setQueryData(queryKeys.onboarding, next)
+				const canonical = onboardingStepPath(next.step)
+				const target =
+					canonical === "/vault-setup"
+						? "/vault-setup"
+						: canonical
+				throw redirect({
+					to: target,
+					...(canonical === "/vault-setup" ? { search: { invite: token } } : {}),
+				})
+			} catch {
+				// Fall through to the page if the PATCH fails.
+			}
+		}
+	},
 	component: JoinPage,
 })
 
@@ -24,31 +69,43 @@ function JoinPage() {
 	const { token } = useParams({ from: "/join/$token" })
 	const navigate = useNavigate()
 	const qc = useQueryClient()
+	const { redirect: redirectTo } = Route.useSearch()
+
+	const { data: state } = useQuery(onboardingQueryOptions())
+	const isCompleted = !!state?.completed || state?.step === "done"
 
 	const accept = useMutation({
 		mutationKey: mutationKeys.invite.accept,
 		mutationFn: async () => {
-			const { data: session } = await authClient.getSession()
-
-			if (!session) {
-				sessionStorage.setItem(storageKeys.inviteToken, token)
-				navigate({ to: "/signup", search: { invite: token } })
-				return null
+			if (isCompleted) {
+				const result = await authClient.organization.acceptInvitation({
+					invitationId: token,
+				})
+				if (result.error) {
+					throw new Error(result.error.message ?? "Failed to accept invitation")
+				}
+				return result.data
 			}
 
-			const result = await authClient.organization.acceptInvitation({
-				invitationId: token,
-			})
-
-			if (result.error) {
-				throw new Error(result.error.message ?? "Failed to accept invitation")
-			}
-
-			sessionStorage.removeItem(storageKeys.inviteToken)
-			return result.data
+			// For non-completed users, the route loader already recorded the
+			// invitation and advanced onboarding; this button is a fallback
+			// that re-runs the same PATCH and proceeds to the invite step.
+			const next = await patchOnboarding({ invitation_id: token })
+			qc.setQueryData(queryKeys.onboarding, next)
+			return { onboarding: next }
 		},
 		onSuccess: async (data) => {
-			if (data) {
+			try {
+				sessionStorage.removeItem(storageKeys.inviteToken)
+			} catch {
+				// ignore
+			}
+
+			if (isCompleted) {
+				const invitation = (data as { invitation?: { organizationId?: string } })?.invitation
+				const member = (data as { member?: { organizationId?: string } })?.member
+				const orgId = invitation?.organizationId ?? member?.organizationId
+
 				await Promise.all([
 					qc.invalidateQueries({ queryKey: queryKeys.orgs.all }),
 					qc.invalidateQueries({ queryKey: queryKeys.auth.me }),
@@ -56,8 +113,20 @@ function JoinPage() {
 				toast.success(
 					"Joined the organization. An admin needs to distribute the organization key before you can open org-scoped projects.",
 				)
-				navigate({ to: "/" })
+				if (orgId) {
+					navigate({ to: "/orgs/$orgId", params: { orgId } })
+				} else {
+					navigate({ href: safeRedirectPath(redirectTo, "/", ["/join"]) })
+				}
+				return
 			}
+
+			const next = (data as { onboarding?: { step?: string } })?.onboarding
+			const step = next?.step ?? state?.step
+			navigate({ href: onboardingStepPath(step) })
+		},
+		onError: (err) => {
+			toast.error(err instanceof Error ? err.message : "Failed to accept invitation")
 		},
 	})
 
@@ -92,7 +161,7 @@ function JoinPage() {
 									</div>
 								) : (
 									<Button variant="solid" onClick={() => accept.mutate()} className="w-full">
-										Accept invitation
+										{isCompleted ? "Accept invitation" : "Continue"}
 									</Button>
 								)}
 							</CardContent>

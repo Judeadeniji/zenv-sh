@@ -1,9 +1,14 @@
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
       "better-auth": {
         "type": "remote",
         "url": "https://mcp.better-auth.com/mcp"
+      },
+      "shadcn": {
+        "type": "local",
+        "command": ["pnpm", "dlx", "shadcn@latest", "mcp"]
       }
     }
   }

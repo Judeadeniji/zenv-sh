@@ -49,7 +49,7 @@ func New(db *sql.DB, rdb *redis.Client, cfg *config.Config) (*chi.Mux, *audit.Wr
 		}
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins:   origins,
-			AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+			AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 			AllowedHeaders:   []string{"Content-Type", "Authorization"},
 			AllowCredentials: true,
 			MaxAge:           300,

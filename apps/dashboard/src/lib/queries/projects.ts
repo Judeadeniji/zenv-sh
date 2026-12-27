@@ -72,7 +72,15 @@ export function useCreateProject() {
 	const qc = useQueryClient()
 	return useMutation({
 		mutationKey: mutationKeys.projects.create,
-		mutationFn: async ({ name, orgId }: { name: string; orgId: string }) => {
+		mutationFn: async ({
+			name,
+			orgId,
+			projectId,
+		}: {
+			name: string
+			orgId: string
+			projectId?: string
+		}) => {
 			const { crypto } = useAuthStore.getState()
 			if (!crypto) throw new Error("Vault must be unlocked")
 
@@ -112,6 +120,7 @@ export function useCreateProject() {
 
 			const { data, error } = await api().POST("/projects", {
 				body: {
+					...(projectId ? { project_id: projectId } : {}),
 					name,
 					organization_id: orgId,
 					project_salt: toBase64(projectSalt),
@@ -120,7 +129,9 @@ export function useCreateProject() {
 					grant_scope: grantScope,
 				},
 			})
-			if (error || !data) throw new Error("Failed to create project")
+			if (error || !data) {
+				throw new Error((error as { error?: string })?.error || "Failed to create project")
+			}
 
 			return { ...data, projectVaultKey }
 		},

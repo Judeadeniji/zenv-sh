@@ -13,7 +13,7 @@ import (
 )
 
 type AuditLogs struct {
-	ID         *uuid.UUID
+	ID         uuid.UUID `sql:"primary_key"`
 	ProjectID  *uuid.UUID
 	UserID     *uuid.UUID
 	TokenID    *uuid.UUID
@@ -23,5 +23,5 @@ type AuditLogs struct {
 	UserAgent  *string
 	Result     string
 	Metadata   *string
-	CreatedAt  time.Time
+	CreatedAt  time.Time `sql:"primary_key"`
 }

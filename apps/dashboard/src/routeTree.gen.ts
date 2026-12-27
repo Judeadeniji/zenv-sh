@@ -24,7 +24,9 @@ import { Route as AuthedUnlockedRouteRouteImport } from './routes/_authed/_unloc
 import { Route as AuthedUnlockedIndexRouteImport } from './routes/_authed/_unlocked/index'
 import { Route as AuthedUnlockedSettingsRouteImport } from './routes/_authed/_unlocked/settings'
 import { Route as AuthedUnlockedRecoveryRequestsRouteImport } from './routes/_authed/_unlocked/recovery-requests'
-import { Route as AuthedUnlockedOnboardingRouteImport } from './routes/_authed/_unlocked/onboarding'
+import { Route as AuthedUnlockedOnboardingRouteRouteImport } from './routes/_authed/_unlocked/onboarding/route'
+import { Route as AuthedUnlockedOnboardingIndexRouteImport } from './routes/_authed/_unlocked/onboarding/index'
+import { Route as AuthedUnlockedOnboardingStepRouteImport } from './routes/_authed/_unlocked/onboarding/$step'
 import { Route as AuthedUnlockedOrgsOrgIdRouteRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/route'
 import { Route as AuthedUnlockedOrgsOrgIdIndexRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/index'
 import { Route as AuthedUnlockedOrgsOrgIdSettingsRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/settings'
@@ -111,11 +113,23 @@ const AuthedUnlockedRecoveryRequestsRoute =
     path: '/recovery-requests',
     getParentRoute: () => AuthedUnlockedRouteRoute,
   } as any)
-const AuthedUnlockedOnboardingRoute =
-  AuthedUnlockedOnboardingRouteImport.update({
+const AuthedUnlockedOnboardingRouteRoute =
+  AuthedUnlockedOnboardingRouteRouteImport.update({
     id: '/onboarding',
     path: '/onboarding',
     getParentRoute: () => AuthedUnlockedRouteRoute,
+  } as any)
+const AuthedUnlockedOnboardingIndexRoute =
+  AuthedUnlockedOnboardingIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthedUnlockedOnboardingRouteRoute,
+  } as any)
+const AuthedUnlockedOnboardingStepRoute =
+  AuthedUnlockedOnboardingStepRouteImport.update({
+    id: '/$step',
+    path: '/$step',
+    getParentRoute: () => AuthedUnlockedOnboardingRouteRoute,
   } as any)
 const AuthedUnlockedOrgsOrgIdRouteRoute =
   AuthedUnlockedOrgsOrgIdRouteRouteImport.update({
@@ -201,10 +215,12 @@ export interface FileRoutesByFullPath {
   '/recover/kit': typeof RecoverKitRoute
   '/recover/trusted-contact': typeof RecoverTrustedContactRoute
   '/recover/': typeof RecoverIndexRoute
-  '/onboarding': typeof AuthedUnlockedOnboardingRoute
+  '/onboarding': typeof AuthedUnlockedOnboardingRouteRouteWithChildren
   '/recovery-requests': typeof AuthedUnlockedRecoveryRequestsRoute
   '/settings': typeof AuthedUnlockedSettingsRoute
   '/orgs/$orgId': typeof AuthedUnlockedOrgsOrgIdRouteRouteWithChildren
+  '/onboarding/$step': typeof AuthedUnlockedOnboardingStepRoute
+  '/onboarding/': typeof AuthedUnlockedOnboardingIndexRoute
   '/orgs/$orgId/invitations': typeof AuthedUnlockedOrgsOrgIdInvitationsRoute
   '/orgs/$orgId/members': typeof AuthedUnlockedOrgsOrgIdMembersRoute
   '/orgs/$orgId/settings': typeof AuthedUnlockedOrgsOrgIdSettingsRoute
@@ -228,9 +244,10 @@ export interface FileRoutesByTo {
   '/recover/kit': typeof RecoverKitRoute
   '/recover/trusted-contact': typeof RecoverTrustedContactRoute
   '/recover': typeof RecoverIndexRoute
-  '/onboarding': typeof AuthedUnlockedOnboardingRoute
   '/recovery-requests': typeof AuthedUnlockedRecoveryRequestsRoute
   '/settings': typeof AuthedUnlockedSettingsRoute
+  '/onboarding/$step': typeof AuthedUnlockedOnboardingStepRoute
+  '/onboarding': typeof AuthedUnlockedOnboardingIndexRoute
   '/orgs/$orgId/invitations': typeof AuthedUnlockedOrgsOrgIdInvitationsRoute
   '/orgs/$orgId/members': typeof AuthedUnlockedOrgsOrgIdMembersRoute
   '/orgs/$orgId/settings': typeof AuthedUnlockedOrgsOrgIdSettingsRoute
@@ -256,11 +273,13 @@ export interface FileRoutesById {
   '/recover/kit': typeof RecoverKitRoute
   '/recover/trusted-contact': typeof RecoverTrustedContactRoute
   '/recover/': typeof RecoverIndexRoute
-  '/_authed/_unlocked/onboarding': typeof AuthedUnlockedOnboardingRoute
+  '/_authed/_unlocked/onboarding': typeof AuthedUnlockedOnboardingRouteRouteWithChildren
   '/_authed/_unlocked/recovery-requests': typeof AuthedUnlockedRecoveryRequestsRoute
   '/_authed/_unlocked/settings': typeof AuthedUnlockedSettingsRoute
   '/_authed/_unlocked/': typeof AuthedUnlockedIndexRoute
   '/_authed/_unlocked/orgs/$orgId': typeof AuthedUnlockedOrgsOrgIdRouteRouteWithChildren
+  '/_authed/_unlocked/onboarding/$step': typeof AuthedUnlockedOnboardingStepRoute
+  '/_authed/_unlocked/onboarding/': typeof AuthedUnlockedOnboardingIndexRoute
   '/_authed/_unlocked/orgs/$orgId/invitations': typeof AuthedUnlockedOrgsOrgIdInvitationsRoute
   '/_authed/_unlocked/orgs/$orgId/members': typeof AuthedUnlockedOrgsOrgIdMembersRoute
   '/_authed/_unlocked/orgs/$orgId/settings': typeof AuthedUnlockedOrgsOrgIdSettingsRoute
@@ -290,6 +309,8 @@ export interface FileRouteTypes {
     | '/recovery-requests'
     | '/settings'
     | '/orgs/$orgId'
+    | '/onboarding/$step'
+    | '/onboarding/'
     | '/orgs/$orgId/invitations'
     | '/orgs/$orgId/members'
     | '/orgs/$orgId/settings'
@@ -313,9 +334,10 @@ export interface FileRouteTypes {
     | '/recover/kit'
     | '/recover/trusted-contact'
     | '/recover'
-    | '/onboarding'
     | '/recovery-requests'
     | '/settings'
+    | '/onboarding/$step'
+    | '/onboarding'
     | '/orgs/$orgId/invitations'
     | '/orgs/$orgId/members'
     | '/orgs/$orgId/settings'
@@ -345,6 +367,8 @@ export interface FileRouteTypes {
     | '/_authed/_unlocked/settings'
     | '/_authed/_unlocked/'
     | '/_authed/_unlocked/orgs/$orgId'
+    | '/_authed/_unlocked/onboarding/$step'
+    | '/_authed/_unlocked/onboarding/'
     | '/_authed/_unlocked/orgs/$orgId/invitations'
     | '/_authed/_unlocked/orgs/$orgId/members'
     | '/_authed/_unlocked/orgs/$orgId/settings'
@@ -479,8 +503,22 @@ declare module '@tanstack/react-router' {
       id: '/_authed/_unlocked/onboarding'
       path: '/onboarding'
       fullPath: '/onboarding'
-      preLoaderRoute: typeof AuthedUnlockedOnboardingRouteImport
+      preLoaderRoute: typeof AuthedUnlockedOnboardingRouteRouteImport
       parentRoute: typeof AuthedUnlockedRouteRoute
+    }
+    '/_authed/_unlocked/onboarding/': {
+      id: '/_authed/_unlocked/onboarding/'
+      path: '/'
+      fullPath: '/onboarding/'
+      preLoaderRoute: typeof AuthedUnlockedOnboardingIndexRouteImport
+      parentRoute: typeof AuthedUnlockedOnboardingRouteRoute
+    }
+    '/_authed/_unlocked/onboarding/$step': {
+      id: '/_authed/_unlocked/onboarding/$step'
+      path: '/$step'
+      fullPath: '/onboarding/$step'
+      preLoaderRoute: typeof AuthedUnlockedOnboardingStepRouteImport
+      parentRoute: typeof AuthedUnlockedOnboardingRouteRoute
     }
     '/_authed/_unlocked/orgs/$orgId': {
       id: '/_authed/_unlocked/orgs/$orgId'
@@ -583,6 +621,22 @@ const AuthRouteRouteWithChildren = AuthRouteRoute._addFileChildren(
   AuthRouteRouteChildren,
 )
 
+interface AuthedUnlockedOnboardingRouteRouteChildren {
+  AuthedUnlockedOnboardingStepRoute: typeof AuthedUnlockedOnboardingStepRoute
+  AuthedUnlockedOnboardingIndexRoute: typeof AuthedUnlockedOnboardingIndexRoute
+}
+
+const AuthedUnlockedOnboardingRouteRouteChildren: AuthedUnlockedOnboardingRouteRouteChildren =
+  {
+    AuthedUnlockedOnboardingStepRoute: AuthedUnlockedOnboardingStepRoute,
+    AuthedUnlockedOnboardingIndexRoute: AuthedUnlockedOnboardingIndexRoute,
+  }
+
+const AuthedUnlockedOnboardingRouteRouteWithChildren =
+  AuthedUnlockedOnboardingRouteRoute._addFileChildren(
+    AuthedUnlockedOnboardingRouteRouteChildren,
+  )
+
 interface AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRouteChildren {
   AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRoute
   AuthedUnlockedOrgsOrgIdProjectsProjectIdSecretsRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdSecretsRoute
@@ -638,7 +692,7 @@ const AuthedUnlockedOrgsOrgIdRouteRouteWithChildren =
   )
 
 interface AuthedUnlockedRouteRouteChildren {
-  AuthedUnlockedOnboardingRoute: typeof AuthedUnlockedOnboardingRoute
+  AuthedUnlockedOnboardingRouteRoute: typeof AuthedUnlockedOnboardingRouteRouteWithChildren
   AuthedUnlockedRecoveryRequestsRoute: typeof AuthedUnlockedRecoveryRequestsRoute
   AuthedUnlockedSettingsRoute: typeof AuthedUnlockedSettingsRoute
   AuthedUnlockedIndexRoute: typeof AuthedUnlockedIndexRoute
@@ -646,7 +700,8 @@ interface AuthedUnlockedRouteRouteChildren {
 }
 
 const AuthedUnlockedRouteRouteChildren: AuthedUnlockedRouteRouteChildren = {
-  AuthedUnlockedOnboardingRoute: AuthedUnlockedOnboardingRoute,
+  AuthedUnlockedOnboardingRouteRoute:
+    AuthedUnlockedOnboardingRouteRouteWithChildren,
   AuthedUnlockedRecoveryRequestsRoute: AuthedUnlockedRecoveryRequestsRoute,
   AuthedUnlockedSettingsRoute: AuthedUnlockedSettingsRoute,
   AuthedUnlockedIndexRoute: AuthedUnlockedIndexRoute,

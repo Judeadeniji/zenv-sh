@@ -20,15 +20,23 @@ import { GitHubIcon, GoogleIcon } from "#/components/oauth-icons"
 import { authClient } from "#/lib/auth-client"
 import { mutationKeys, queryKeys } from "#/lib/keys"
 import { loginSchema, type LoginInput } from "#/lib/schemas/auth"
+import { z } from "zod"
 import { AlertCircle, ArrowRight } from "lucide-react"
 
+const loginSearchSchema = z.object({
+	invite: z.string().optional(),
+	redirect: z.string().optional(),
+})
+
 export const Route = createFileRoute("/_auth/login")({
+	validateSearch: loginSearchSchema,
 	component: LoginPage,
 })
 
 function LoginPage() {
 	const navigate = useNavigate()
 	const qc = useQueryClient()
+	const { invite, redirect } = Route.useSearch()
 
 	const form = useForm<LoginInput>({
 		resolver: zodResolver(loginSchema),
@@ -46,14 +54,20 @@ function LoginPage() {
 			// Remove stale me-data so the router's beforeLoad always fetches
 			// fresh identity for the newly signed-in account.
 			qc.removeQueries({ queryKey: queryKeys.auth.me })
-			navigate({ to: "/" })
+			if (invite) {
+				navigate({ to: "/join/$token", params: { token: invite } })
+				return
+			}
+			navigate({ href: redirect ?? "/" })
 		},
 	})
 
 	const handleOAuth = (provider: "github" | "google") => {
 		authClient.signIn.social({
 			provider,
-			callbackURL: window.location.origin,
+			callbackURL: invite
+				? `${window.location.origin}/join/${encodeURIComponent(invite)}`
+				: `${window.location.origin}${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ""}`,
 		})
 	}
 
@@ -153,7 +167,11 @@ function LoginPage() {
 
 							<div className="border-t border-border bg-muted/30 px-6 py-3 text-center text-xs text-muted-foreground">
 								Don't have an account?{" "}
-								<Link to="/signup" className="font-medium text-primary hover:underline">
+								<Link
+									to="/signup"
+									search={{ invite, redirect }}
+									className="font-medium text-primary hover:underline"
+								>
 									Sign up
 								</Link>
 							</div>

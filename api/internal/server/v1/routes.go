@@ -25,6 +25,7 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 	auditH := handler.NewAuditHandler(db, al)
 	prefs := handler.NewPreferencesHandler(db)
 	usage := handler.NewUsageHandler(db, rdb)
+	onboard := handler.NewOnboardingHandler(db)
 
 	// Identity session routes — verified via session cookie or Bearer token
 	r.Group(func(r chi.Router) {
@@ -47,6 +48,10 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 		r.Post("/auth/recovery/request", recovery.InitiateRecovery)
 		r.Delete("/auth/recovery/request", recovery.CancelRecovery)
 		r.Get("/users/public-key", recovery.GetPublicKey)
+
+		// Onboarding — resumable flow state machine
+		r.Get("/onboarding", onboard.Get)
+		r.Patch("/onboarding", onboard.Patch)
 	})
 
 	// Dashboard routes — require identity session + vault unlock

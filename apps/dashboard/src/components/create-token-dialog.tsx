@@ -78,7 +78,7 @@ export function CreateTokenDialog({ projectId, trigger }: CreateTokenDialogProps
 				else setOpen(true)
 			}}
 		>
-			<DialogTrigger render={trigger} nativeButton={false} />
+			<DialogTrigger render={trigger} nativeButton={true} />
 			<DialogContent>
 				{createdToken ? (
 					<>

@@ -130,6 +130,7 @@ func (h *ProjectsHandler) canGrantAccess(identityUserID uuid.UUID, orgID uuid.UU
 // --- Create Project ---
 
 type CreateProjectRequest struct {
+	ProjectID              string `json:"project_id,omitempty"` // client-generated UUID for idempotent retries
 	OrganizationID         string `json:"organization_id"`
 	Name                   string `json:"name"`
 	ProjectSalt            string `json:"project_salt"`              // base64 — generated client-side
@@ -246,7 +247,43 @@ func (h *ProjectsHandler) Create(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 
 	projectID := uuid.New()
+	if req.ProjectID != "" {
+		projectID, err = uuid.Parse(req.ProjectID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project_id"})
+			return
+		}
+	}
 	now := time.Now().UTC()
+
+	// Idempotent retry: if the client-supplied project ID already exists in
+	// the same organization, return it instead of failing or duplicating.
+	var existing model.Projects
+	err = SELECT(
+		table.Projects.ID,
+		table.Projects.OrganizationID,
+		table.Projects.Name,
+		table.Projects.CreatedAt,
+	).FROM(table.Projects).
+		WHERE(table.Projects.ID.EQ(UUID(projectID))).
+		QueryContext(r.Context(), tx, &existing)
+	if err == nil {
+		if existing.OrganizationID != orgID {
+			writeJSON(w, http.StatusConflict, ErrorResponse{Error: "project already exists"})
+			return
+		}
+		writeJSON(w, http.StatusCreated, ProjectResponse{
+			ID:             existing.ID.String(),
+			OrganizationID: existing.OrganizationID.String(),
+			Name:           existing.Name,
+			CreatedAt:      existing.CreatedAt.Format(time.RFC3339),
+		})
+		return
+	} else if !errors.Is(err, qrm.ErrNoRows) {
+		slog.Error("create project: lookup existing", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to create project"})
+		return
+	}
 
 	// 1. Insert project
 	insertProject := table.Projects.INSERT(

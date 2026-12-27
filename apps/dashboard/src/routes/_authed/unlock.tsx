@@ -20,6 +20,7 @@ import { useAuthStore } from "#/lib/stores/auth"
 import { meQueryOptions, useUnlockVault } from "#/lib/queries/auth"
 import { authClient } from "#/lib/auth-client"
 import { api } from "#/lib/api-client"
+import { safeRedirectPath } from "#/lib/redirect"
 import { AlertCircle, Lock } from "lucide-react"
 import type { KeyType } from "@zenv-sh/amnesia"
 
@@ -44,9 +45,8 @@ function UnlockPage() {
 	const qc = useQueryClient()
 	const { redirect: redirectTo } = Route.useSearch()
 
-	// Sanitize redirect — never redirect back to unlock itself
-	const destination =
-		redirectTo && redirectTo !== "/unlock" && redirectTo !== "/vault-setup" ? redirectTo : "/"
+	// Sanitize redirect — never redirect back to auth/unlock loops.
+	const destination = safeRedirectPath(redirectTo, "/", ["/unlock", "/vault-setup"])
 
 	// Get me from React Query (server-safe) — NOT Zustand
 	const { data: me } = useQuery(meQueryOptions)
@@ -68,7 +68,7 @@ function UnlockPage() {
 				keyType: me.vault_key_type as KeyType,
 			},
 			{
-				onSuccess: () => navigate({ to: destination }),
+				onSuccess: () => navigate({ href: destination }),
 				onError: () => form.setValue("vaultKey", ""),
 			},
 		)

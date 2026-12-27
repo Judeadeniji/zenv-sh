@@ -48,6 +48,7 @@ export const queryKeys = {
 		incomingRequests: ["recovery", "incoming-requests"] as const,
 	},
 	preferences: ["preferences"] as const,
+	onboarding: ["onboarding"] as const,
 } as const
 
 // ── Mutation Keys ──
@@ -113,6 +114,9 @@ export const mutationKeys = {
 	},
 	preferences: {
 		update: ["preferences", "update"] as const,
+	},
+	onboarding: {
+		patch: ["onboarding", "patch"] as const,
 	},
 } as const
 

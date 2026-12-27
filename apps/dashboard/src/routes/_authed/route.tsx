@@ -1,5 +1,6 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router"
 import { meQueryOptions } from "#/lib/queries/auth"
+import { safeRedirectPath } from "#/lib/redirect"
 
 export const Route = createFileRoute("/_authed")({
 	beforeLoad: async ({ context, location }) => {
@@ -9,12 +10,19 @@ export const Route = createFileRoute("/_authed")({
 		try {
 			me = await context.queryClient.fetchQuery(meQueryOptions)
 		} catch {
-			throw redirect({ to: "/login" })
+			throw redirect({
+				to: "/login",
+				search: { redirect: safeRedirectPath(location.href, "/", ["/login", "/signup"]) },
+			})
 		}
 
-		// Vault not set up → redirect to setup (skip if already there)
+		// Vault not set up → redirect to setup, preserving where the user was
+		// headed so setup can return them there.
 		if (!me.vault_setup_complete && location.pathname !== "/vault-setup") {
-			throw redirect({ to: "/vault-setup" })
+			throw redirect({
+				to: "/vault-setup",
+				search: { redirect: safeRedirectPath(location.href) },
+			})
 		}
 
 		// Pass me data to child routes via context

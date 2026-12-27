@@ -100,7 +100,7 @@ export function InviteMemberDialog({ orgId, trigger }: InviteMemberDialogProps) 
 				else setOpen(true)
 			}}
 		>
-			<DialogTrigger render={trigger} nativeButton={false} />
+			<DialogTrigger render={trigger} nativeButton={true} />
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>Invite a member</DialogTitle>

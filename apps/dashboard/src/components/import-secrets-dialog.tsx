@@ -34,7 +34,7 @@ interface ImportSecretsDialogProps {
 	trigger: React.ReactElement
 }
 
-function parseEnv(content: string): { name: string; value: string }[] {
+export function parseEnv(content: string): { name: string; value: string }[] {
 	const entries: { name: string; value: string }[] = []
 	for (const line of content.split("\n")) {
 		const trimmed = line.trim()
@@ -58,7 +58,11 @@ function parseEnv(content: string): { name: string; value: string }[] {
 export function ImportSecretsDialog({ projectId, trigger }: ImportSecretsDialogProps) {
 	const [open, setOpen] = useState(false)
 	const [importing, setImporting] = useState(false)
-	const [result, setResult] = useState<{ success: number; failed: number } | null>(null)
+	const [result, setResult] = useState<{
+		success: number
+		skipped: number
+		failed: number
+	} | null>(null)
 	const [error, setError] = useState<string | null>(null)
 	const environment = useNavStore((s) => s.activeEnvironment)
 	const { data: projectDEK } = useProjectDEK(projectId)
@@ -83,6 +87,7 @@ export function ImportSecretsDialog({ projectId, trigger }: ImportSecretsDialogP
 		}
 
 		let success = 0
+		let skipped = 0
 		let failed = 0
 
 		for (const entry of entries) {
@@ -93,7 +98,7 @@ export function ImportSecretsDialog({ projectId, trigger }: ImportSecretsDialogP
 				)
 				const { ciphertext, nonce } = await encrypt(payload, projectDEK)
 
-				const { error: apiErr } = await api().POST("/secrets", {
+				const { response } = await api().POST("/secrets", {
 					body: {
 						project_id: projectId,
 						environment: environment as "development" | "staging" | "production",
@@ -103,14 +108,15 @@ export function ImportSecretsDialog({ projectId, trigger }: ImportSecretsDialogP
 					},
 				})
 
-				if (apiErr) failed++
+				if (response.status === 409) skipped++
+				else if (!response.ok) failed++
 				else success++
 			} catch {
 				failed++
 			}
 		}
 
-		setResult({ success, failed })
+		setResult({ success, skipped, failed })
 		setImporting(false)
 		await qc.invalidateQueries({ queryKey: queryKeys.secrets.list(projectId) })
 	}
@@ -126,7 +132,7 @@ export function ImportSecretsDialog({ projectId, trigger }: ImportSecretsDialogP
 
 	return (
 		<Dialog open={open} onOpenChange={handleClose}>
-			<DialogTrigger render={trigger} nativeButton={false} />
+			<DialogTrigger render={trigger} nativeButton={true} />
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>Bulk Import</DialogTitle>
@@ -143,8 +149,14 @@ export function ImportSecretsDialog({ projectId, trigger }: ImportSecretsDialogP
 								{result.success} secret{result.success !== 1 ? "s" : ""} imported
 							</span>
 						</div>
+						{result.skipped > 0 && (
+							<p className="text-xs text-muted-foreground">
+								{result.skipped} already existed and {result.skipped === 1 ? "was" : "were"}{" "}
+								skipped
+							</p>
+						)}
 						{result.failed > 0 && (
-							<p className="text-xs text-destructive">{result.failed} failed (may already exist)</p>
+							<p className="text-xs text-destructive">{result.failed} failed</p>
 						)}
 						<DialogFooter>
 							<Button variant="solid" size="sm" onClick={() => handleClose(false)}>

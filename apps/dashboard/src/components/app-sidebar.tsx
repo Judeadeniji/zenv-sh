@@ -15,8 +15,23 @@ import {
 	UserStarIcon,
 } from "lucide-react"
 import { memo, useMemo, useState } from "react"
+import { useForm } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
 import { CreateProjectDialog } from "#/components/create-project-dialog"
 import { Avatar } from "#/components/ui/avatar"
+import {
+	Dialog,
+	DialogContent,
+	DialogHeader,
+	DialogTitle,
+	DialogDescription,
+	DialogFooter,
+	DialogClose,
+} from "#/components/ui/dialog"
+import { Button } from "#/components/ui/button"
+import { Input } from "#/components/ui/input"
+import { Label } from "#/components/ui/label"
+import { Alert, AlertDescription } from "#/components/ui/alert"
 import { Badge } from "#/components/ui/badge"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible"
 import {
@@ -46,8 +61,9 @@ import { authClient } from "#/lib/auth-client"
 import { queryKeys } from "#/lib/keys"
 import { getOrgItems, getProjectItems, getSettingsItems } from "#/lib/nav-items"
 import { meQueryOptions } from "#/lib/queries/auth"
-import { orgsQueryOptions } from "#/lib/queries/orgs"
+import { orgsQueryOptions, useCreateOrg } from "#/lib/queries/orgs"
 import { useUpdatePreferences } from "#/lib/queries/preferences"
+import { createOrgSchema, type CreateOrgInput } from "#/lib/schemas/onboarding"
 import { projectsQueryOptions } from "#/lib/queries/projects"
 import { useAuthStore } from "#/lib/stores/auth"
 import { useNavStore } from "#/lib/stores/nav"
@@ -96,6 +112,23 @@ export function AppSidebar() {
 		[projectList, pinnedIds],
 	)
 	const hasPins = pinned.length > 0
+
+	const [createOrgOpen, setCreateOrgOpen] = useState(false)
+	const createOrg = useCreateOrg()
+	const createOrgForm = useForm<CreateOrgInput>({
+		resolver: zodResolver(createOrgSchema),
+		defaultValues: { name: "" },
+	})
+	const onCreateOrgSubmit = createOrgForm.handleSubmit(async (data) => {
+		try {
+			const org = await createOrg.mutateAsync({ name: data.name })
+			setCreateOrgOpen(false)
+			createOrgForm.reset()
+			if (org?.id) navigate({ to: "/orgs/$orgId", params: { orgId: org.id } })
+		} catch {
+			// error shown via createOrg.error
+		}
+	})
 
 	const handlePin = (id: string) => {
 		pinProject(id)
@@ -147,8 +180,9 @@ export function AppSidebar() {
 	}
 
 	return (
-		<Sidebar collapsible="icon">
-			{/* ── Header: Org switcher ── */}
+		<>
+			<Sidebar collapsible="icon">
+				{/* ── Header: Org switcher ── */}
 			<SidebarHeader>
 				<SidebarMenu>
 					<SidebarMenuItem>
@@ -178,7 +212,16 @@ export function AppSidebar() {
 									</DropdownMenuItem>
 								))}
 								<DropdownMenuSeparator />
-								<DropdownMenuItem onClick={() => navigate({ to: "/onboarding" })}>
+								<DropdownMenuItem
+									onSelect={(e) => {
+										e.preventDefault()
+										setCreateOrgOpen(true)
+									}}
+									onClick={(e) => {
+										e.preventDefault()
+										setCreateOrgOpen(true)
+									}}
+								>
 									<Plus />
 									Create organization
 								</DropdownMenuItem>
@@ -187,6 +230,56 @@ export function AppSidebar() {
 					</SidebarMenuItem>
 				</SidebarMenu>
 			</SidebarHeader>
+
+			<Dialog open={createOrgOpen} onOpenChange={setCreateOrgOpen}>
+									<DialogContent>
+										<DialogHeader>
+											<DialogTitle>Create organization</DialogTitle>
+											<DialogDescription>
+												Organizations group your team and projects together.
+											</DialogDescription>
+										</DialogHeader>
+										<form onSubmit={onCreateOrgSubmit} className="grid gap-4 py-2">
+											{createOrg.error && (
+												<Alert variant="danger">
+													<AlertDescription>{createOrg.error.message}</AlertDescription>
+												</Alert>
+											)}
+											<div className="space-y-1.5">
+												<Label htmlFor="sidebar-org-name" className="text-xs">
+													Organization name
+												</Label>
+												<Input
+													id="sidebar-org-name"
+													placeholder="Acme Inc"
+													{...createOrgForm.register("name")}
+													feedback={createOrgForm.formState.errors.name ? "error" : undefined}
+													autoFocus
+												/>
+												{createOrgForm.formState.errors.name && (
+													<p className="text-xs text-destructive">
+														{createOrgForm.formState.errors.name.message}
+													</p>
+												)}
+											</div>
+											<DialogFooter>
+												<DialogClose>
+													<Button variant="ghost" size="sm" type="button">
+														Cancel
+													</Button>
+												</DialogClose>
+												<Button
+													type="submit"
+													variant="solid"
+													size="sm"
+													isLoading={createOrg.isPending}
+												>
+													Create
+												</Button>
+											</DialogFooter>
+										</form>
+									</DialogContent>
+			</Dialog>
 
 			<SidebarContent>
 				{/* ── Projects ── */}
@@ -379,6 +472,7 @@ export function AppSidebar() {
 				</SidebarMenu>
 			</SidebarFooter>
 		</Sidebar>
+		</>
 	)
 }
 
