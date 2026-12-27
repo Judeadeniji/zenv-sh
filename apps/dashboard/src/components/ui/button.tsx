@@ -87,15 +87,11 @@ function Button({
 	const content = isLoading ? (
 		<span className="relative inline-flex items-center gap-1.5">
 			<span
-				className={cn(
-					"inline-block size-3.5 animate-spin rounded-full",
-					"border-[1.5px] border-current border-b-transparent border-l-transparent",
-					loadingText ? "" : "absolute",
-				)}
+				className="inline-block size-3.5 animate-spin rounded-full border-[1.5px] border-current border-b-transparent border-l-transparent"
 				aria-busy
 				aria-live="polite"
 			/>
-			{loadingText || <span className="invisible">{children}</span>}
+			{loadingText || children}
 		</span>
 	) : (
 		children
