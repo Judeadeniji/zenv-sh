@@ -1,25 +1,38 @@
-import { useState } from "react"
-import { Link, useLocation, useNavigate, useParams } from "@tanstack/react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { orgsQueryOptions } from "#/lib/queries/orgs"
-import { projectsQueryOptions } from "#/lib/queries/projects"
-import { useUpdatePreferences } from "#/lib/queries/preferences"
-import { meQueryOptions } from "#/lib/queries/auth"
-import { useAuthStore } from "#/lib/stores/auth"
-import { useNavStore } from "#/lib/stores/nav"
-import { authClient } from "#/lib/auth-client"
-import { api } from "#/lib/api-client"
-import { getProjectItems, getOrgItems, getSettingsItems } from "#/lib/nav-items"
+import { Link, useLocation, useNavigate, useParams } from "@tanstack/react-router"
+import {
+	Building2,
+	ChevronDown,
+	ChevronRight,
+	ChevronsUpDown,
+	FolderKey,
+	Lock,
+	LogOut,
+	Pin,
+	PinOff,
+	Plus,
+	Settings,
+	UserStarIcon,
+} from "lucide-react"
+import { memo, useMemo, useState } from "react"
 import { CreateProjectDialog } from "#/components/create-project-dialog"
-import { queryKeys } from "#/lib/keys"
+import { Avatar } from "#/components/ui/avatar"
 import { Badge } from "#/components/ui/badge"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible"
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu"
 import {
 	Sidebar,
 	SidebarContent,
 	SidebarFooter,
 	SidebarGroup,
-	SidebarGroupLabel,
 	SidebarGroupContent,
+	SidebarGroupLabel,
 	SidebarHeader,
 	SidebarMenu,
 	SidebarMenuAction,
@@ -28,29 +41,16 @@ import {
 	SidebarMenuSkeleton,
 	useSidebar,
 } from "#/components/ui/sidebar"
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "#/components/ui/collapsible"
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from "#/components/ui/dropdown-menu"
-import { Avatar } from "#/components/ui/avatar"
-import {
-	FolderKey,
-	Settings,
-	Lock,
-	LogOut,
-	Plus,
-	ChevronDown,
-	ChevronRight,
-	Building2,
-	ChevronsUpDown,
-	Pin,
-	PinOff,
-	UserStarIcon,
-} from "lucide-react"
+import { api } from "#/lib/api-client"
+import { authClient } from "#/lib/auth-client"
+import { queryKeys } from "#/lib/keys"
+import { getOrgItems, getProjectItems, getSettingsItems } from "#/lib/nav-items"
+import { meQueryOptions } from "#/lib/queries/auth"
+import { orgsQueryOptions } from "#/lib/queries/orgs"
+import { useUpdatePreferences } from "#/lib/queries/preferences"
+import { projectsQueryOptions } from "#/lib/queries/projects"
+import { useAuthStore } from "#/lib/stores/auth"
+import { useNavStore } from "#/lib/stores/nav"
 import { getInitials } from "#/lib/utils"
 
 export function AppSidebar() {
@@ -83,11 +83,18 @@ export function AppSidebar() {
 	const unpinProject = useNavStore((s) => s.unpinProject)
 	const updatePrefs = useUpdatePreferences()
 
-	const pinned = pinnedIds.map((id) => projectList.find((p) => p.id === id)).filter(Boolean) as {
-		id: string
-		name: string
-	}[]
-	const unpinned = projectList.filter((p) => !pinnedIds.includes(p.id!))
+	const pinned = useMemo(
+		() =>
+			pinnedIds.map((id) => projectList.find((p) => p.id === id)).filter(Boolean) as {
+				id: string
+				name: string
+			}[],
+		[pinnedIds, projectList],
+	)
+	const unpinned = useMemo(
+		() => projectList.filter((p) => !pinnedIds.includes(p.id!)),
+		[projectList, pinnedIds],
+	)
 	const hasPins = pinned.length > 0
 
 	const handlePin = (id: string) => {
@@ -125,7 +132,7 @@ export function AppSidebar() {
 		navigate({
 			to: "/unlock",
 			search: {
-				redirect: location.pathname,
+				redirect: location.href,
 			},
 		})
 	}
@@ -377,7 +384,7 @@ export function AppSidebar() {
 
 /* ── Sub-components ── */
 
-function ProjectItem({
+const ProjectItem = memo(function ProjectItem({
 	project,
 	orgId,
 	isActive,
@@ -415,7 +422,7 @@ function ProjectItem({
 			</SidebarMenuAction>
 		</SidebarMenuItem>
 	)
-}
+})
 
 function UnpinnedSection({
 	projects,
