@@ -27,13 +27,8 @@ export function SecretMimeIcon({
 		: resolveSecretMime({ name, value, kind, metadata, resolvedMime })
 	const iconType = mimeToFileIconType(mime)
 	return (
-		<FileIcon
-			type={iconType}
-			variant={variant}
-			size={size}
-			className={className}
-			aria-hidden
-			title={mime}
-		/>
+		<span title={mime} className="inline-flex shrink-0">
+			<FileIcon type={iconType} variant={variant} size={size} className={className} aria-hidden />
+		</span>
 	)
 }

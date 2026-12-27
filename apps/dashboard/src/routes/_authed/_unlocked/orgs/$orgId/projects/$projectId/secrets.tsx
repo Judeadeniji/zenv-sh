@@ -203,7 +203,7 @@ function SecretsPage() {
             return null
         }
         const mime = resolveSecretMime(selectedDecrypted)
-        return URL.createObjectURL(new Blob([selectedDecrypted.binary], { type: mime }))
+        return URL.createObjectURL(new Blob([new Uint8Array(selectedDecrypted.binary)], { type: mime }))
     }, [selectedDecrypted])
 
     const lastBlobUrlRef = useRef<string | null>(null)

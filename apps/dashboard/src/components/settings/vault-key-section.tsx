@@ -76,11 +76,12 @@ function ChangeKeyRow() {
 			const mnemonic = words.join(" ")
 			const entropy = wordsToEntropy(mnemonic)
 
-			// @ts-expect-error types will be regenerated
 			const { data, error: fetchErr } = await api().GET("/auth/recovery/kit")
-			if (fetchErr || !data) throw new Error("Failed to fetch recovery material")
+			if (fetchErr || !data?.recovery_wrapped_dek) {
+				throw new Error("Failed to fetch recovery material")
+			}
 
-			const blob = fromBase64((data as { recovery_wrapped_dek: string }).recovery_wrapped_dek)
+			const blob = fromBase64(data.recovery_wrapped_dek)
 			return await unwrapDekFromRecovery(blob, entropy)
 		},
 		onSuccess: (dek) => {

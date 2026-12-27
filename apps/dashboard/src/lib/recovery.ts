@@ -47,7 +47,7 @@ export async function entropyToWrappingKey(entropy: Uint8Array): Promise<Uint8Ar
 		return entropy
 	}
 	// New 12-word kit — expand 128 bits → 256 bits via SHA-256
-	const hash = await crypto.subtle.digest("SHA-256", entropy)
+	const hash = await crypto.subtle.digest("SHA-256", new Uint8Array(entropy))
 	return new Uint8Array(hash)
 }
 

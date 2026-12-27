@@ -49,7 +49,6 @@ import {
 	ChevronsUpDown,
 	Pin,
 	PinOff,
-	Users,
 	UserStarIcon,
 } from "lucide-react"
 import { getInitials } from "#/lib/utils"

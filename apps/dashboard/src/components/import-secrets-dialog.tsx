@@ -96,7 +96,7 @@ export function ImportSecretsDialog({ projectId, trigger }: ImportSecretsDialogP
 				const { error: apiErr } = await api().POST("/secrets", {
 					body: {
 						project_id: projectId,
-						environment,
+						environment: environment as "development" | "staging" | "production",
 						name_hash: toBase64(nameHashBytes),
 						ciphertext: toBase64(ciphertext),
 						nonce: toBase64(nonce),

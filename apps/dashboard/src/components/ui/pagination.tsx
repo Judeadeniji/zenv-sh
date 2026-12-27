@@ -7,7 +7,6 @@ import { ChevronLeftIcon, ChevronRightIcon, MoreHorizontalIcon } from "lucide-re
 function Pagination({ className, ...props }: React.ComponentProps<"nav">) {
 	return (
 		<nav
-			role="navigation"
 			aria-label="pagination"
 			data-slot="pagination"
 			className={cn("mx-auto flex w-full justify-center", className)}
@@ -41,7 +40,6 @@ function PaginationLink({ className, isActive, size = "icon", ...props }: Pagina
 			variant={isActive ? "outline" : "ghost"}
 			size={size}
 			className={cn(className)}
-			nativeButton={false}
 			render={
 				<a
 					aria-current={isActive ? "page" : undefined}
@@ -62,7 +60,7 @@ function PaginationPrevious({
 	return (
 		<PaginationLink
 			aria-label="Go to previous page"
-			size="default"
+			size="sm"
 			className={cn("pl-1.5!", className)}
 			{...props}
 		>
@@ -80,7 +78,7 @@ function PaginationNext({
 	return (
 		<PaginationLink
 			aria-label="Go to next page"
-			size="default"
+			size="sm"
 			className={cn("pr-1.5!", className)}
 			{...props}
 		>
