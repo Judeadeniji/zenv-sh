@@ -149,6 +149,9 @@ definitions:
         type: string
       organization_id:
         type: string
+      project_id:
+        description: client-generated UUID for idempotent retries
+        type: string
       project_salt:
         description: base64 — generated client-side
         type: string
@@ -192,7 +195,14 @@ definitions:
       name:
         type: string
       permission:
-        description: read | read_write
+        description: read | create | update | delete | write | read_write
+        enum:
+        - read
+        - create
+        - update
+        - delete
+        - write
+        - read_write
         type: string
       project_id:
         type: string
@@ -833,10 +843,18 @@ definitions:
     enum:
     - read
     - read_write
+    - create
+    - update
+    - delete
+    - write
     type: string
     x-enum-varnames:
     - Permission_Read
     - Permission_ReadWrite
+    - Permission_Create
+    - Permission_Update
+    - Permission_Delete
+    - Permission_Write
   github_com_Judeadeniji_zenv-sh_api_internal_store_gen_zenv_public_model.RecoveryStatus:
     enum:
     - pending

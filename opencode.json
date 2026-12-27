@@ -8,7 +8,20 @@
       },
       "shadcn": {
         "type": "local",
-        "command": ["pnpm", "dlx", "shadcn@latest", "mcp"]
+        "command": [
+          "pnpm",
+          "dlx",
+          "shadcn@latest",
+          "mcp"
+        ]
+      },
+      "browse": {
+        "type": "local",
+        "command": [
+          "/home/apex/.local/bin/browse",
+          "mcp"
+        ],
+        "enabled": true
       }
     }
   }

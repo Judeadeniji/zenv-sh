@@ -9,73 +9,62 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as ComponentsRouteImport } from './routes/components'
-import { Route as AuthedRouteRouteImport } from './routes/_authed/route'
 import { Route as AuthRouteRouteImport } from './routes/_auth/route'
-import { Route as RecoverIndexRouteImport } from './routes/recover/index'
-import { Route as RecoverTrustedContactRouteImport } from './routes/recover/trusted-contact'
-import { Route as RecoverKitRouteImport } from './routes/recover/kit'
-import { Route as JoinTokenRouteImport } from './routes/join.$token'
-import { Route as AuthedVaultSetupRouteImport } from './routes/_authed/vault-setup'
-import { Route as AuthedUnlockRouteImport } from './routes/_authed/unlock'
-import { Route as AuthSignupRouteImport } from './routes/_auth/signup'
+import { Route as AuthedRouteRouteImport } from './routes/_authed/route'
+import { Route as ComponentsRouteImport } from './routes/components'
 import { Route as AuthLoginRouteImport } from './routes/_auth/login'
+import { Route as AuthSignupRouteImport } from './routes/_auth/signup'
 import { Route as AuthedUnlockedRouteRouteImport } from './routes/_authed/_unlocked/route'
+import { Route as AuthedUnlockRouteImport } from './routes/_authed/unlock'
+import { Route as AuthedVaultSetupRouteImport } from './routes/_authed/vault-setup'
+import { Route as JoinTokenRouteImport } from './routes/join.$token'
+import { Route as RecoverIndexRouteImport } from './routes/recover/index'
+import { Route as RecoverKitRouteImport } from './routes/recover/kit'
+import { Route as RecoverTrustedContactRouteImport } from './routes/recover/trusted-contact'
 import { Route as AuthedUnlockedIndexRouteImport } from './routes/_authed/_unlocked/index'
-import { Route as AuthedUnlockedSettingsRouteImport } from './routes/_authed/_unlocked/settings'
-import { Route as AuthedUnlockedRecoveryRequestsRouteImport } from './routes/_authed/_unlocked/recovery-requests'
 import { Route as AuthedUnlockedOnboardingRouteRouteImport } from './routes/_authed/_unlocked/onboarding/route'
+import { Route as AuthedUnlockedRecoveryRequestsRouteImport } from './routes/_authed/_unlocked/recovery-requests'
+import { Route as AuthedUnlockedSettingsRouteImport } from './routes/_authed/_unlocked/settings'
 import { Route as AuthedUnlockedOnboardingIndexRouteImport } from './routes/_authed/_unlocked/onboarding/index'
 import { Route as AuthedUnlockedOnboardingStepRouteImport } from './routes/_authed/_unlocked/onboarding/$step'
 import { Route as AuthedUnlockedOrgsOrgIdRouteRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/route'
 import { Route as AuthedUnlockedOrgsOrgIdIndexRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/index'
-import { Route as AuthedUnlockedOrgsOrgIdSettingsRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/settings'
-import { Route as AuthedUnlockedOrgsOrgIdMembersRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/members'
 import { Route as AuthedUnlockedOrgsOrgIdInvitationsRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/invitations'
+import { Route as AuthedUnlockedOrgsOrgIdMembersRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/members'
+import { Route as AuthedUnlockedOrgsOrgIdSettingsRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/settings'
 import { Route as AuthedUnlockedOrgsOrgIdProjectsIndexRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/index'
 import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/route'
 import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdIndexRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/index'
-import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdTokensRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/tokens'
-import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdSettingsRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/settings'
-import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdSecretsRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/secrets'
 import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/audit'
+import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdSecretsRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/secrets'
+import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdSettingsRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/settings'
+import { Route as AuthedUnlockedOrgsOrgIdProjectsProjectIdTokensRouteImport } from './routes/_authed/_unlocked/orgs/$orgId/projects/$projectId/tokens'
 
-const ComponentsRoute = ComponentsRouteImport.update({
-  id: '/components',
-  path: '/components',
+const AuthRouteRoute = AuthRouteRouteImport.update({
+  id: '/_auth',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedRouteRoute = AuthedRouteRouteImport.update({
   id: '/_authed',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AuthRouteRoute = AuthRouteRouteImport.update({
-  id: '/_auth',
+const ComponentsRoute = ComponentsRouteImport.update({
+  id: '/components',
+  path: '/components',
   getParentRoute: () => rootRouteImport,
 } as any)
-const RecoverIndexRoute = RecoverIndexRouteImport.update({
-  id: '/recover/',
-  path: '/recover/',
-  getParentRoute: () => rootRouteImport,
+const AuthLoginRoute = AuthLoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => AuthRouteRoute,
 } as any)
-const RecoverTrustedContactRoute = RecoverTrustedContactRouteImport.update({
-  id: '/recover/trusted-contact',
-  path: '/recover/trusted-contact',
-  getParentRoute: () => rootRouteImport,
+const AuthSignupRoute = AuthSignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
+  getParentRoute: () => AuthRouteRoute,
 } as any)
-const RecoverKitRoute = RecoverKitRouteImport.update({
-  id: '/recover/kit',
-  path: '/recover/kit',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const JoinTokenRoute = JoinTokenRouteImport.update({
-  id: '/join/$token',
-  path: '/join/$token',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthedVaultSetupRoute = AuthedVaultSetupRouteImport.update({
-  id: '/vault-setup',
-  path: '/vault-setup',
+const AuthedUnlockedRouteRoute = AuthedUnlockedRouteRouteImport.update({
+  id: '/_unlocked',
   getParentRoute: () => AuthedRouteRoute,
 } as any)
 const AuthedUnlockRoute = AuthedUnlockRouteImport.update({
@@ -83,42 +72,53 @@ const AuthedUnlockRoute = AuthedUnlockRouteImport.update({
   path: '/unlock',
   getParentRoute: () => AuthedRouteRoute,
 } as any)
-const AuthSignupRoute = AuthSignupRouteImport.update({
-  id: '/signup',
-  path: '/signup',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const AuthLoginRoute = AuthLoginRouteImport.update({
-  id: '/login',
-  path: '/login',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const AuthedUnlockedRouteRoute = AuthedUnlockedRouteRouteImport.update({
-  id: '/_unlocked',
+const AuthedVaultSetupRoute = AuthedVaultSetupRouteImport.update({
+  id: '/vault-setup',
+  path: '/vault-setup',
   getParentRoute: () => AuthedRouteRoute,
+} as any)
+const JoinTokenRoute = JoinTokenRouteImport.update({
+  id: '/join/$token',
+  path: '/join/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RecoverIndexRoute = RecoverIndexRouteImport.update({
+  id: '/recover/',
+  path: '/recover/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RecoverKitRoute = RecoverKitRouteImport.update({
+  id: '/recover/kit',
+  path: '/recover/kit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RecoverTrustedContactRoute = RecoverTrustedContactRouteImport.update({
+  id: '/recover/trusted-contact',
+  path: '/recover/trusted-contact',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedUnlockedIndexRoute = AuthedUnlockedIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AuthedUnlockedRouteRoute,
 } as any)
-const AuthedUnlockedSettingsRoute = AuthedUnlockedSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => AuthedUnlockedRouteRoute,
-} as any)
-const AuthedUnlockedRecoveryRequestsRoute =
-  AuthedUnlockedRecoveryRequestsRouteImport.update({
-    id: '/recovery-requests',
-    path: '/recovery-requests',
-    getParentRoute: () => AuthedUnlockedRouteRoute,
-  } as any)
 const AuthedUnlockedOnboardingRouteRoute =
   AuthedUnlockedOnboardingRouteRouteImport.update({
     id: '/onboarding',
     path: '/onboarding',
     getParentRoute: () => AuthedUnlockedRouteRoute,
   } as any)
+const AuthedUnlockedRecoveryRequestsRoute =
+  AuthedUnlockedRecoveryRequestsRouteImport.update({
+    id: '/recovery-requests',
+    path: '/recovery-requests',
+    getParentRoute: () => AuthedUnlockedRouteRoute,
+  } as any)
+const AuthedUnlockedSettingsRoute = AuthedUnlockedSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AuthedUnlockedRouteRoute,
+} as any)
 const AuthedUnlockedOnboardingIndexRoute =
   AuthedUnlockedOnboardingIndexRouteImport.update({
     id: '/',
@@ -143,10 +143,10 @@ const AuthedUnlockedOrgsOrgIdIndexRoute =
     path: '/',
     getParentRoute: () => AuthedUnlockedOrgsOrgIdRouteRoute,
   } as any)
-const AuthedUnlockedOrgsOrgIdSettingsRoute =
-  AuthedUnlockedOrgsOrgIdSettingsRouteImport.update({
-    id: '/settings',
-    path: '/settings',
+const AuthedUnlockedOrgsOrgIdInvitationsRoute =
+  AuthedUnlockedOrgsOrgIdInvitationsRouteImport.update({
+    id: '/invitations',
+    path: '/invitations',
     getParentRoute: () => AuthedUnlockedOrgsOrgIdRouteRoute,
   } as any)
 const AuthedUnlockedOrgsOrgIdMembersRoute =
@@ -155,10 +155,10 @@ const AuthedUnlockedOrgsOrgIdMembersRoute =
     path: '/members',
     getParentRoute: () => AuthedUnlockedOrgsOrgIdRouteRoute,
   } as any)
-const AuthedUnlockedOrgsOrgIdInvitationsRoute =
-  AuthedUnlockedOrgsOrgIdInvitationsRouteImport.update({
-    id: '/invitations',
-    path: '/invitations',
+const AuthedUnlockedOrgsOrgIdSettingsRoute =
+  AuthedUnlockedOrgsOrgIdSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
     getParentRoute: () => AuthedUnlockedOrgsOrgIdRouteRoute,
   } as any)
 const AuthedUnlockedOrgsOrgIdProjectsIndexRoute =
@@ -179,16 +179,10 @@ const AuthedUnlockedOrgsOrgIdProjectsProjectIdIndexRoute =
     path: '/',
     getParentRoute: () => AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute,
   } as any)
-const AuthedUnlockedOrgsOrgIdProjectsProjectIdTokensRoute =
-  AuthedUnlockedOrgsOrgIdProjectsProjectIdTokensRouteImport.update({
-    id: '/tokens',
-    path: '/tokens',
-    getParentRoute: () => AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute,
-  } as any)
-const AuthedUnlockedOrgsOrgIdProjectsProjectIdSettingsRoute =
-  AuthedUnlockedOrgsOrgIdProjectsProjectIdSettingsRouteImport.update({
-    id: '/settings',
-    path: '/settings',
+const AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRoute =
+  AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRouteImport.update({
+    id: '/audit',
+    path: '/audit',
     getParentRoute: () => AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute,
   } as any)
 const AuthedUnlockedOrgsOrgIdProjectsProjectIdSecretsRoute =
@@ -197,10 +191,16 @@ const AuthedUnlockedOrgsOrgIdProjectsProjectIdSecretsRoute =
     path: '/secrets',
     getParentRoute: () => AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute,
   } as any)
-const AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRoute =
-  AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRouteImport.update({
-    id: '/audit',
-    path: '/audit',
+const AuthedUnlockedOrgsOrgIdProjectsProjectIdSettingsRoute =
+  AuthedUnlockedOrgsOrgIdProjectsProjectIdSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
+    getParentRoute: () => AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute,
+  } as any)
+const AuthedUnlockedOrgsOrgIdProjectsProjectIdTokensRoute =
+  AuthedUnlockedOrgsOrgIdProjectsProjectIdTokensRouteImport.update({
+    id: '/tokens',
+    path: '/tokens',
     getParentRoute: () => AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute,
   } as any)
 
@@ -394,11 +394,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/components': {
-      id: '/components'
-      path: '/components'
-      fullPath: '/components'
-      preLoaderRoute: typeof ComponentsRouteImport
+    '/_auth': {
+      id: '/_auth'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AuthRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed': {
@@ -408,67 +408,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_auth': {
-      id: '/_auth'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof AuthRouteRouteImport
+    '/components': {
+      id: '/components'
+      path: '/components'
+      fullPath: '/components'
+      preLoaderRoute: typeof ComponentsRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/recover/': {
-      id: '/recover/'
-      path: '/recover'
-      fullPath: '/recover/'
-      preLoaderRoute: typeof RecoverIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/recover/trusted-contact': {
-      id: '/recover/trusted-contact'
-      path: '/recover/trusted-contact'
-      fullPath: '/recover/trusted-contact'
-      preLoaderRoute: typeof RecoverTrustedContactRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/recover/kit': {
-      id: '/recover/kit'
-      path: '/recover/kit'
-      fullPath: '/recover/kit'
-      preLoaderRoute: typeof RecoverKitRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/join/$token': {
-      id: '/join/$token'
-      path: '/join/$token'
-      fullPath: '/join/$token'
-      preLoaderRoute: typeof JoinTokenRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_authed/vault-setup': {
-      id: '/_authed/vault-setup'
-      path: '/vault-setup'
-      fullPath: '/vault-setup'
-      preLoaderRoute: typeof AuthedVaultSetupRouteImport
-      parentRoute: typeof AuthedRouteRoute
-    }
-    '/_authed/unlock': {
-      id: '/_authed/unlock'
-      path: '/unlock'
-      fullPath: '/unlock'
-      preLoaderRoute: typeof AuthedUnlockRouteImport
-      parentRoute: typeof AuthedRouteRoute
-    }
-    '/_auth/signup': {
-      id: '/_auth/signup'
-      path: '/signup'
-      fullPath: '/signup'
-      preLoaderRoute: typeof AuthSignupRouteImport
-      parentRoute: typeof AuthRouteRoute
     }
     '/_auth/login': {
       id: '/_auth/login'
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof AuthLoginRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/signup': {
+      id: '/_auth/signup'
+      path: '/signup'
+      fullPath: '/signup'
+      preLoaderRoute: typeof AuthSignupRouteImport
       parentRoute: typeof AuthRouteRoute
     }
     '/_authed/_unlocked': {
@@ -478,6 +436,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedUnlockedRouteRouteImport
       parentRoute: typeof AuthedRouteRoute
     }
+    '/_authed/unlock': {
+      id: '/_authed/unlock'
+      path: '/unlock'
+      fullPath: '/unlock'
+      preLoaderRoute: typeof AuthedUnlockRouteImport
+      parentRoute: typeof AuthedRouteRoute
+    }
+    '/_authed/vault-setup': {
+      id: '/_authed/vault-setup'
+      path: '/vault-setup'
+      fullPath: '/vault-setup'
+      preLoaderRoute: typeof AuthedVaultSetupRouteImport
+      parentRoute: typeof AuthedRouteRoute
+    }
+    '/join/$token': {
+      id: '/join/$token'
+      path: '/join/$token'
+      fullPath: '/join/$token'
+      preLoaderRoute: typeof JoinTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/recover/': {
+      id: '/recover/'
+      path: '/recover'
+      fullPath: '/recover/'
+      preLoaderRoute: typeof RecoverIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/recover/kit': {
+      id: '/recover/kit'
+      path: '/recover/kit'
+      fullPath: '/recover/kit'
+      preLoaderRoute: typeof RecoverKitRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/recover/trusted-contact': {
+      id: '/recover/trusted-contact'
+      path: '/recover/trusted-contact'
+      fullPath: '/recover/trusted-contact'
+      preLoaderRoute: typeof RecoverTrustedContactRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_authed/_unlocked/': {
       id: '/_authed/_unlocked/'
       path: '/'
@@ -485,11 +485,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedUnlockedIndexRouteImport
       parentRoute: typeof AuthedUnlockedRouteRoute
     }
-    '/_authed/_unlocked/settings': {
-      id: '/_authed/_unlocked/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof AuthedUnlockedSettingsRouteImport
+    '/_authed/_unlocked/onboarding': {
+      id: '/_authed/_unlocked/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof AuthedUnlockedOnboardingRouteRouteImport
       parentRoute: typeof AuthedUnlockedRouteRoute
     }
     '/_authed/_unlocked/recovery-requests': {
@@ -499,11 +499,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedUnlockedRecoveryRequestsRouteImport
       parentRoute: typeof AuthedUnlockedRouteRoute
     }
-    '/_authed/_unlocked/onboarding': {
-      id: '/_authed/_unlocked/onboarding'
-      path: '/onboarding'
-      fullPath: '/onboarding'
-      preLoaderRoute: typeof AuthedUnlockedOnboardingRouteRouteImport
+    '/_authed/_unlocked/settings': {
+      id: '/_authed/_unlocked/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AuthedUnlockedSettingsRouteImport
       parentRoute: typeof AuthedUnlockedRouteRoute
     }
     '/_authed/_unlocked/onboarding/': {
@@ -534,11 +534,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdIndexRouteImport
       parentRoute: typeof AuthedUnlockedOrgsOrgIdRouteRoute
     }
-    '/_authed/_unlocked/orgs/$orgId/settings': {
-      id: '/_authed/_unlocked/orgs/$orgId/settings'
-      path: '/settings'
-      fullPath: '/orgs/$orgId/settings'
-      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdSettingsRouteImport
+    '/_authed/_unlocked/orgs/$orgId/invitations': {
+      id: '/_authed/_unlocked/orgs/$orgId/invitations'
+      path: '/invitations'
+      fullPath: '/orgs/$orgId/invitations'
+      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdInvitationsRouteImport
       parentRoute: typeof AuthedUnlockedOrgsOrgIdRouteRoute
     }
     '/_authed/_unlocked/orgs/$orgId/members': {
@@ -548,11 +548,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdMembersRouteImport
       parentRoute: typeof AuthedUnlockedOrgsOrgIdRouteRoute
     }
-    '/_authed/_unlocked/orgs/$orgId/invitations': {
-      id: '/_authed/_unlocked/orgs/$orgId/invitations'
-      path: '/invitations'
-      fullPath: '/orgs/$orgId/invitations'
-      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdInvitationsRouteImport
+    '/_authed/_unlocked/orgs/$orgId/settings': {
+      id: '/_authed/_unlocked/orgs/$orgId/settings'
+      path: '/settings'
+      fullPath: '/orgs/$orgId/settings'
+      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdSettingsRouteImport
       parentRoute: typeof AuthedUnlockedOrgsOrgIdRouteRoute
     }
     '/_authed/_unlocked/orgs/$orgId/projects/': {
@@ -576,18 +576,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdIndexRouteImport
       parentRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute
     }
-    '/_authed/_unlocked/orgs/$orgId/projects/$projectId/tokens': {
-      id: '/_authed/_unlocked/orgs/$orgId/projects/$projectId/tokens'
-      path: '/tokens'
-      fullPath: '/orgs/$orgId/projects/$projectId/tokens'
-      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdTokensRouteImport
-      parentRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute
-    }
-    '/_authed/_unlocked/orgs/$orgId/projects/$projectId/settings': {
-      id: '/_authed/_unlocked/orgs/$orgId/projects/$projectId/settings'
-      path: '/settings'
-      fullPath: '/orgs/$orgId/projects/$projectId/settings'
-      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdSettingsRouteImport
+    '/_authed/_unlocked/orgs/$orgId/projects/$projectId/audit': {
+      id: '/_authed/_unlocked/orgs/$orgId/projects/$projectId/audit'
+      path: '/audit'
+      fullPath: '/orgs/$orgId/projects/$projectId/audit'
+      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRouteImport
       parentRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute
     }
     '/_authed/_unlocked/orgs/$orgId/projects/$projectId/secrets': {
@@ -597,11 +590,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdSecretsRouteImport
       parentRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute
     }
-    '/_authed/_unlocked/orgs/$orgId/projects/$projectId/audit': {
-      id: '/_authed/_unlocked/orgs/$orgId/projects/$projectId/audit'
-      path: '/audit'
-      fullPath: '/orgs/$orgId/projects/$projectId/audit'
-      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdAuditRouteImport
+    '/_authed/_unlocked/orgs/$orgId/projects/$projectId/settings': {
+      id: '/_authed/_unlocked/orgs/$orgId/projects/$projectId/settings'
+      path: '/settings'
+      fullPath: '/orgs/$orgId/projects/$projectId/settings'
+      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdSettingsRouteImport
+      parentRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute
+    }
+    '/_authed/_unlocked/orgs/$orgId/projects/$projectId/tokens': {
+      id: '/_authed/_unlocked/orgs/$orgId/projects/$projectId/tokens'
+      path: '/tokens'
+      fullPath: '/orgs/$orgId/projects/$projectId/tokens'
+      preLoaderRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdTokensRouteImport
       parentRoute: typeof AuthedUnlockedOrgsOrgIdProjectsProjectIdRouteRoute
     }
   }

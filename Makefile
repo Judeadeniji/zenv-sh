@@ -86,6 +86,9 @@ build-app:
 build-docs:
 	pnpm -C apps/docs run build
 
+build-marketing:
+	pnpm -C apps/marketing run build
+
 build-packages:
 	pnpm -r --filter './packages/*' run build
 

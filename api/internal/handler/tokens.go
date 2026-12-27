@@ -40,7 +40,7 @@ type CreateTokenRequest struct {
 	ProjectID   string  `json:"project_id"`
 	Name        string  `json:"name"`
 	Environment string  `json:"environment"` // development | staging | production
-	Permission  string  `json:"permission"`  // read | read_write
+	Permission  string  `json:"permission" enums:"read,create,update,delete,write,read_write"`  // read | create | update | delete | write | read_write
 	ExpiresAt   *string `json:"expires_at"`  // optional RFC3339
 }
 
@@ -86,8 +86,11 @@ func (h *TokensHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.Permission == "" {
 		req.Permission = "read"
 	}
-	if req.Permission != "read" && req.Permission != "read_write" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "permission must be 'read' or 'read_write'"})
+	switch req.Permission {
+	case "read", "create", "update", "delete", "write", "read_write":
+		// valid
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "permission must be one of: read, create, update, delete, write, read_write"})
 		return
 	}
 
@@ -307,6 +310,24 @@ func (h *TokensHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to resolve project"})
+		return
+	}
+	if info := middleware.GetTokenInfo(r.Context()); info != nil {
+		if info.ProjectID != projectID.String() {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "token not scoped to this project"})
+			return
+		}
+	} else if !requireOrgMember(w, r, h.db, orgID) {
+		return
+	}
+
 	params := ParseListParams(r)
 	status := r.URL.Query().Get("status")
 	environment := r.URL.Query().Get("environment")
@@ -443,8 +464,11 @@ func (h *TokensHandler) CreateForToken(w http.ResponseWriter, r *http.Request) {
 	if req.Permission == "" {
 		req.Permission = "read"
 	}
-	if req.Permission != "read" && req.Permission != "read_write" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "permission must be 'read' or 'read_write'"})
+	switch req.Permission {
+	case "read", "create", "update", "delete", "write", "read_write":
+		// valid
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "permission must be one of: read, create, update, delete, write, read_write"})
 		return
 	}
 

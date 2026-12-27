@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"github.com/go-jet/jet/v2/qrm"
 	"github.com/google/uuid"
 
+	"github.com/Judeadeniji/zenv-sh/api/internal/middleware"
 	"github.com/Judeadeniji/zenv-sh/api/internal/store/gen/zenv/public/model"
 	"github.com/Judeadeniji/zenv-sh/api/internal/store/gen/zenv/public/table"
 )
@@ -89,6 +91,10 @@ func (h *SecretsHandler) Create(w http.ResponseWriter, r *http.Request) {
 	projectID, err := uuid.Parse(req.ProjectID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project_id"})
+		return
+	}
+
+	if !h.authorizeProject(w, r, projectID, string(req.Environment)) {
 		return
 	}
 
@@ -192,6 +198,10 @@ func (h *SecretsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.authorizeProject(w, r, projectID, env) {
+		return
+	}
+
 	nameHashB64 := chi.URLParam(r, "nameHash")
 	nameHash, err := decodeNameHash(nameHashB64)
 	if err != nil {
@@ -255,6 +265,10 @@ func (h *SecretsHandler) BulkFetch(w http.ResponseWriter, r *http.Request) {
 	projectID, err := uuid.Parse(req.ProjectID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project_id"})
+		return
+	}
+
+	if !h.authorizeProject(w, r, projectID, string(req.Environment)) {
 		return
 	}
 
@@ -333,6 +347,10 @@ func (h *SecretsHandler) Update(w http.ResponseWriter, r *http.Request) {
 	projectID, env, err := parseProjectEnv(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		return
+	}
+
+	if !h.authorizeProject(w, r, projectID, env) {
 		return
 	}
 
@@ -483,6 +501,10 @@ func (h *SecretsHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.authorizeProject(w, r, projectID, env) {
+		return
+	}
+
 	nameHashB64 := chi.URLParam(r, "nameHash")
 	slog.Info("secrets.delete: raw path param", "nameHash", nameHashB64)
 	nameHash, err := decodeNameHash(nameHashB64)
@@ -560,8 +582,12 @@ func (h *SecretsHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	params := ParseListParams(r)
 	environment := r.URL.Query().Get("environment")
+	if !h.authorizeProject(w, r, projectID, environment) {
+		return
+	}
+
+	params := ParseListParams(r)
 	versionStr := r.URL.Query().Get("version")
 
 	condition := table.VaultItems.ProjectID.EQ(UUID(projectID))
@@ -692,6 +718,10 @@ func (h *SecretsHandler) Versions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.authorizeProject(w, r, projectID, env) {
+		return
+	}
+
 	nameHashB64 := chi.URLParam(r, "nameHash")
 	nameHash, err := decodeNameHash(nameHashB64)
 	if err != nil {
@@ -768,6 +798,10 @@ func (h *SecretsHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 	projectID, env, err := parseProjectEnv(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		return
+	}
+
+	if !h.authorizeProject(w, r, projectID, env) {
 		return
 	}
 
@@ -890,6 +924,10 @@ func (h *SecretsHandler) PatchMetadata(w http.ResponseWriter, r *http.Request) {
 	projectID, env, err := parseProjectEnv(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		return
+	}
+
+	if !h.authorizeProject(w, r, projectID, env) {
 		return
 	}
 
@@ -1021,4 +1059,75 @@ func toSecretResponse(item model.VaultItems) SecretResponse {
 		CreatedAt:   item.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:   item.UpdatedAt.Format(time.RFC3339),
 	}
+}
+
+// projectOrgID returns the organization_id that owns the given project.
+// Returns sql.ErrNoRows when the project does not exist.
+func projectOrgID(ctx context.Context, db *sql.DB, projectID uuid.UUID) (uuid.UUID, error) {
+	var orgID uuid.UUID
+	err := db.QueryRowContext(ctx,
+		"SELECT organization_id FROM projects WHERE id = $1 LIMIT 1",
+		projectID,
+	).Scan(&orgID)
+	return orgID, err
+}
+
+// authorizeProject verifies the caller may access the given project.
+//
+// SDK/service-token path: the token must be scoped to this project
+// (GetTokenInfo.ProjectID must match) and its environment must match the
+// requested environment.
+// Session/dashboard path: the session user must be a member of the project's
+// organization (reuse isOrgMember).
+//
+// It writes the appropriate error response and returns false on failure;
+// on success it writes nothing and returns true.
+func (h *SecretsHandler) authorizeProject(w http.ResponseWriter, r *http.Request, projectID uuid.UUID, env string) bool {
+	// SDK/service-token path takes precedence.
+	if info := middleware.GetTokenInfo(r.Context()); info != nil {
+		if info.ProjectID != projectID.String() {
+			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token not scoped to this project"})
+			return false
+		}
+		if info.Environment != model.Environment(env) {
+			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token not scoped to this environment"})
+			return false
+		}
+		return true
+	}
+
+	// Session/dashboard path.
+	sess := middleware.GetSession(r.Context())
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "authentication required"})
+		return false
+	}
+	userID, err := uuid.Parse(sess.UserID)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "invalid session"})
+		return false
+	}
+
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return false
+		}
+		slog.Error("secrets.authorize: resolve project org", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return false
+	}
+
+	member, err := isOrgMember(r.Context(), h.db, userID, orgID)
+	if err != nil {
+		slog.Error("secrets.authorize: membership check", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify membership"})
+		return false
+	}
+	if !member {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "not a member of this project's organization"})
+		return false
+	}
+	return true
 }

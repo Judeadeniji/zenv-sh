@@ -1,33 +1,33 @@
-import { useState } from "react"
-import { useForm, Controller } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
+import { AlertCircle } from "lucide-react"
+import { useState } from "react"
+import { Controller, useForm } from "react-hook-form"
+import { toast } from "sonner"
+import { Alert, AlertDescription } from "#/components/ui/alert"
+import { Button } from "#/components/ui/button"
 import {
 	Dialog,
-	DialogTrigger,
+	DialogClose,
 	DialogContent,
-	DialogHeader,
-	DialogTitle,
 	DialogDescription,
 	DialogFooter,
-	DialogClose,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
 } from "#/components/ui/dialog"
-import { Button } from "#/components/ui/button"
 import { Input } from "#/components/ui/input"
 import { Label } from "#/components/ui/label"
-import { Alert, AlertDescription } from "#/components/ui/alert"
+import { OneTimeDisplay } from "#/components/ui/one-time-display"
 import {
 	Select,
-	SelectTrigger,
-	SelectValue,
 	SelectContent,
 	SelectItem,
+	SelectTrigger,
+	SelectValue,
 } from "#/components/ui/select"
-import { OneTimeDisplay } from "#/components/ui/one-time-display"
 import { useCreateToken } from "#/lib/queries/tokens"
+import { type CreateTokenInput, createTokenSchema } from "#/lib/schemas/secrets"
 import { useNavStore } from "#/lib/stores/nav"
-import { createTokenSchema, type CreateTokenInput } from "#/lib/schemas/secrets"
-import { toast } from "sonner"
-import { AlertCircle } from "lucide-react"
 
 interface CreateTokenDialogProps {
 	projectId: string
@@ -142,7 +142,11 @@ export function CreateTokenDialog({ projectId, trigger }: CreateTokenDialogProps
 											</SelectTrigger>
 											<SelectContent>
 												<SelectItem value="read">Read only</SelectItem>
-												<SelectItem value="read_write">Read &amp; write</SelectItem>
+												<SelectItem value="create">Create only</SelectItem>
+												<SelectItem value="update">Update only</SelectItem>
+												<SelectItem value="delete">Delete only</SelectItem>
+												<SelectItem value="write">Write (create + update + delete)</SelectItem>
+												<SelectItem value="read_write">Read &amp; write (full access)</SelectItem>
 											</SelectContent>
 										</Select>
 									)}

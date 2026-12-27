@@ -1,31 +1,27 @@
-import { useState } from "react"
-import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
-import { z } from "zod"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Button } from "#/components/ui/button"
+import { AlertCircle, FileKey, Plus, Trash2 } from "lucide-react"
+import { useState } from "react"
+import { toast } from "sonner"
+import { z } from "zod"
+import { CreateTokenDialog } from "#/components/create-token-dialog"
+import { DataTable } from "#/components/data-table"
+import { SearchInput } from "#/components/search-input"
+import { Alert, AlertDescription } from "#/components/ui/alert"
 import { Badge } from "#/components/ui/badge"
-import { Spinner } from "#/components/ui/spinner"
-import {
-	Sheet,
-	SheetContent,
-	SheetHeader,
-	SheetTitle,
-	SheetDescription,
-} from "#/components/ui/sheet"
+import { Button } from "#/components/ui/button"
 import {
 	Dialog,
-	DialogTrigger,
+	DialogClose,
 	DialogContent,
-	DialogHeader,
-	DialogTitle,
 	DialogDescription,
 	DialogFooter,
-	DialogClose,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
 } from "#/components/ui/dialog"
 import { Input } from "#/components/ui/input"
-import { Alert, AlertDescription } from "#/components/ui/alert"
-import { Separator } from "#/components/ui/separator"
 import {
 	Select,
 	SelectContent,
@@ -33,12 +29,16 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "#/components/ui/select"
-import { DataTable } from "#/components/data-table"
-import { SearchInput } from "#/components/search-input"
-import { CreateTokenDialog } from "#/components/create-token-dialog"
-import { tokensQueryOptions, useRevokeToken, useDestroyToken } from "#/lib/queries/tokens"
-import { toast } from "sonner"
-import { FileKey, Plus, Trash2, AlertCircle } from "lucide-react"
+import { Separator } from "#/components/ui/separator"
+import {
+	Sheet,
+	SheetContent,
+	SheetDescription,
+	SheetHeader,
+	SheetTitle,
+} from "#/components/ui/sheet"
+import { Spinner } from "#/components/ui/spinner"
+import { tokensQueryOptions, useDestroyToken, useRevokeToken } from "#/lib/queries/tokens"
 
 const searchSchema = z
 	.object({
@@ -66,6 +66,25 @@ interface TokenRow {
 	revoked_at?: string
 }
 
+function permissionLabel(p?: string): string {
+	switch (p) {
+		case "read":
+			return "Read"
+		case "create":
+			return "Create"
+		case "update":
+			return "Update"
+		case "delete":
+			return "Delete"
+		case "write":
+			return "Write"
+		case "read_write":
+			return "Read & Write"
+		default:
+			return p ?? "—"
+	}
+}
+
 function TokensPage() {
 	const { projectId } = Route.useParams()
 	const search = Route.useSearch()
@@ -86,8 +105,14 @@ function TokensPage() {
 			accessorKey: "permission",
 			header: "Permission",
 			cell: ({ row }) => (
-				<Badge variant={row.original.permission === "read_write" ? "warning" : "neutral"}>
-					{row.original.permission === "read_write" ? "Read & Write" : "Read"}
+				<Badge
+					variant={
+						row.original.permission === "read_write" || row.original.permission === "write"
+							? "warning"
+							: "neutral"
+					}
+				>
+					{permissionLabel(row.original.permission)}
 				</Badge>
 			),
 		},
@@ -292,8 +317,14 @@ function TokenDetailSheet({
 			<div>
 				<label className="text-xs font-medium text-muted-foreground">Permission</label>
 				<p className="mt-1">
-					<Badge variant={token.permission === "read_write" ? "warning" : "neutral"}>
-						{token.permission === "read_write" ? "Read & Write" : "Read"}
+					<Badge
+						variant={
+							token.permission === "read_write" || token.permission === "write"
+								? "warning"
+								: "neutral"
+						}
+					>
+						{permissionLabel(token.permission)}
 					</Badge>
 				</p>
 			</div>

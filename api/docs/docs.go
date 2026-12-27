@@ -4464,6 +4464,10 @@ const docTemplate = `{
                 "organization_id": {
                     "type": "string"
                 },
+                "project_id": {
+                    "description": "client-generated UUID for idempotent retries",
+                    "type": "string"
+                },
                 "project_salt": {
                     "description": "base64 — generated client-side",
                     "type": "string"
@@ -4523,8 +4527,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "permission": {
-                    "description": "read | read_write",
-                    "type": "string"
+                    "description": "read | create | update | delete | write | read_write",
+                    "type": "string",
+                    "enum": [
+                        "read",
+                        "create",
+                        "update",
+                        "delete",
+                        "write",
+                        "read_write"
+                    ]
                 },
                 "project_id": {
                     "type": "string"
@@ -5460,11 +5472,19 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "read",
-                "read_write"
+                "read_write",
+                "create",
+                "update",
+                "delete",
+                "write"
             ],
             "x-enum-varnames": [
                 "Permission_Read",
-                "Permission_ReadWrite"
+                "Permission_ReadWrite",
+                "Permission_Create",
+                "Permission_Update",
+                "Permission_Delete",
+                "Permission_Write"
             ]
         },
         "github_com_Judeadeniji_zenv-sh_api_internal_store_gen_zenv_public_model.RecoveryStatus": {

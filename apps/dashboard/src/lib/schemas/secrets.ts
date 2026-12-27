@@ -54,7 +54,7 @@ export type UpdateSecretInput = z.infer<typeof updateSecretSchema>
 
 export const createTokenSchema = z.object({
 	name: z.string().min(1, "Name is required"),
-	permission: z.enum(["read", "read_write"]),
+	permission: z.enum(["read", "create", "update", "delete", "write", "read_write"]),
 })
 
 export type CreateTokenInput = z.infer<typeof createTokenSchema>

@@ -8,3 +8,12 @@ allowBuilds:
   esbuild: true
   msw: true
   sharp: true
+permissions:
+  '@tanstack/devtools-vite':
+    skills: true
+  '@tanstack/react-router':
+    skills: false
+  '@tanstack/react-start':
+    skills: false
+  '@tanstack/router-plugin':
+    skills: true

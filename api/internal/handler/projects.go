@@ -127,6 +127,32 @@ func (h *ProjectsHandler) canGrantAccess(identityUserID uuid.UUID, orgID uuid.UU
 	return role == "owner" || role == "admin", nil
 }
 
+// requireOrgMember returns false (writing a 401/403 response) if the session
+// user is not a member of the given org. Returns true when authorized.
+func requireOrgMember(w http.ResponseWriter, r *http.Request, db *sql.DB, orgID uuid.UUID) bool {
+	sess := middleware.GetSession(r.Context())
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "authentication required"})
+		return false
+	}
+	userID, err := uuid.Parse(sess.UserID)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "invalid session"})
+		return false
+	}
+	member, err := isOrgMember(r.Context(), db, userID, orgID)
+	if err != nil {
+		slog.Error("requireOrgMember: membership check", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify membership"})
+		return false
+	}
+	if !member {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "not a member of this organization"})
+		return false
+	}
+	return true
+}
+
 // --- Create Project ---
 
 type CreateProjectRequest struct {
@@ -375,6 +401,10 @@ func (h *ProjectsHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !requireOrgMember(w, r, h.db, orgID) {
+		return
+	}
+
 	params := ParseListParams(r)
 
 	condition := table.Projects.OrganizationID.EQ(UUID(orgID))
@@ -460,6 +490,26 @@ func (h *ProjectsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var project model.Projects
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	// SDK/service-token path: token must be scoped to this project.
+	// Session/dashboard path: user must be a member of the project's org.
+	if info := middleware.GetTokenInfo(r.Context()); info != nil {
+		if info.ProjectID != projectID.String() {
+			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token not scoped to this project"})
+			return
+		}
+	} else if !requireOrgMember(w, r, h.db, orgID) {
+		return
+	}
+
 	stmt := SELECT(
 		table.Projects.ID,
 		table.Projects.OrganizationID,
@@ -504,14 +554,16 @@ func (h *ProjectsHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var project model.Projects
-	checkStmt := SELECT(table.Projects.ID).FROM(table.Projects).WHERE(table.Projects.ID.EQ(UUID(projectID)))
-	if err := checkStmt.Query(h.db, &project); err != nil {
-		if errors.Is(err, qrm.ErrNoRows) {
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to check project"})
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	if !requireOrgMember(w, r, h.db, orgID) {
 		return
 	}
 
@@ -555,6 +607,19 @@ func (h *ProjectsHandler) StartRotation(w http.ResponseWriter, r *http.Request) 
 	projectID, err := uuid.Parse(chi.URLParam(r, "projectID"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project ID"})
+		return
+	}
+
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	if !requireOrgMember(w, r, h.db, orgID) {
 		return
 	}
 
@@ -667,6 +732,19 @@ func (h *ProjectsHandler) StageRotation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	if !requireOrgMember(w, r, h.db, orgID) {
+		return
+	}
+
 	var req StageRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Items) == 0 {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "items array is required"})
@@ -716,6 +794,31 @@ func (h *ProjectsHandler) StageRotation(w http.ResponseWriter, r *http.Request) 
 		nonce, err := base64.StdEncoding.DecodeString(item.NewNonce)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid base64 nonce"})
+			return
+		}
+
+		// Verify the vault item belongs to this project before staging.
+		var itemOwner struct {
+			ProjectID uuid.UUID `alias:"vault_items.project_id"`
+		}
+		if err := SELECT(table.VaultItems.ProjectID).
+			FROM(table.VaultItems).
+			WHERE(table.VaultItems.ID.EQ(UUID(itemID))).
+			QueryContext(r.Context(), tx, &itemOwner); err != nil {
+			if errors.Is(err, qrm.ErrNoRows) {
+				writeJSON(w, http.StatusNotFound, ErrorResponse{
+					Error: "vault item not found in this project",
+				})
+				return
+			}
+			slog.Error("stage rotation: lookup vault item", "error", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify vault item"})
+			return
+		}
+		if itemOwner.ProjectID != projectID {
+			writeJSON(w, http.StatusForbidden, ErrorResponse{
+				Error: "vault item does not belong to this project",
+			})
 			return
 		}
 
@@ -842,6 +945,9 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
 		return
 	}
+	if !requireOrgMember(w, r, h.db, orgID) {
+		return
+	}
 	if len(newOrgWrappedPVK) > 0 {
 		hasOrgKeypair, err := orgKeypairExists(r.Context(), h.db, orgID)
 		if err != nil {
@@ -869,7 +975,8 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 		NewEnumValue(string(model.RotationStatus_Committing)),
 	).WHERE(
 		table.ProjectRotations.RotationID.EQ(UUID(rotationID)).
-			AND(table.ProjectRotations.Status.EQ(NewEnumValue(string(model.RotationStatus_Staging)))),
+			AND(table.ProjectRotations.Status.EQ(NewEnumValue(string(model.RotationStatus_Staging)))).
+			AND(table.ProjectRotations.ProjectID.EQ(UUID(projectID))),
 	).RETURNING(
 		table.ProjectRotations.Status,
 	).QueryContext(r.Context(), tx, &updatedRotation); err != nil {
@@ -897,7 +1004,9 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 		table.VaultItems.Version.ADD(Int32(1)),
 		TimestampzT(now),
 	).FROM(stg).WHERE(
-		stg.RotationID.EQ(UUID(rotationID)).AND(table.VaultItems.ID.EQ(stg.VaultItemID)),
+		stg.RotationID.EQ(UUID(rotationID)).
+			AND(table.VaultItems.ID.EQ(stg.VaultItemID)).
+			AND(stg.ProjectID.EQ(UUID(projectID))),
 	).ExecContext(r.Context(), tx); err != nil {
 		slog.Error("commit rotation: update items", "error", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to apply rotation"})
@@ -1006,14 +1115,33 @@ func (h *ProjectsHandler) CommitRotation(w http.ResponseWriter, r *http.Request)
 //	@Security		SessionAuth
 //	@Router			/projects/{projectID}/rotation/{rotationID} [delete]
 func (h *ProjectsHandler) CancelRotation(w http.ResponseWriter, r *http.Request) {
+	projectID, err := uuid.Parse(chi.URLParam(r, "projectID"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project ID"})
+		return
+	}
 	rotationID, err := uuid.Parse(chi.URLParam(r, "rotationID"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid rotation ID"})
 		return
 	}
 
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	if !requireOrgMember(w, r, h.db, orgID) {
+		return
+	}
+
 	if _, err := table.ProjectRotations.DELETE().WHERE(
 		table.ProjectRotations.RotationID.EQ(UUID(rotationID)).
+			AND(table.ProjectRotations.ProjectID.EQ(UUID(projectID))).
 			AND(table.ProjectRotations.Status.IN(
 				NewEnumValue(string(model.RotationStatus_Staging)),
 				NewEnumValue(string(model.RotationStatus_Failed)),
@@ -1200,6 +1328,26 @@ func (h *ProjectsHandler) GetCrypto(w http.ResponseWriter, r *http.Request) {
 	projectID, err := uuid.Parse(chi.URLParam(r, "projectID"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project ID"})
+		return
+	}
+
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	// SDK/service-token path: token must be scoped to this project.
+	// Session/dashboard path: user must be a member of the project's org.
+	if info := middleware.GetTokenInfo(r.Context()); info != nil {
+		if info.ProjectID != projectID.String() {
+			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token not scoped to this project"})
+			return
+		}
+	} else if !requireOrgMember(w, r, h.db, orgID) {
 		return
 	}
 
@@ -1793,6 +1941,19 @@ func (h *ProjectsHandler) GetStats(w http.ResponseWriter, r *http.Request) {
 	projectID, err := uuid.Parse(projectIDStr)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project ID"})
+		return
+	}
+
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	if !requireOrgMember(w, r, h.db, orgID) {
 		return
 	}
 

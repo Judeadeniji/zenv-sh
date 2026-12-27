@@ -46,6 +46,21 @@ export const auth = betterAuth({
 			: {}),
 	},
 	trustedOrigins,
+	rateLimit: {
+		enabled: true,
+		window: 60, // 60-second window
+		max: 100, // 100 requests per window (global default)
+		customRules: {
+			"/sign-in/email": {
+				window: 60,
+				max: 5, // 5 sign-in attempts per minute per IP
+			},
+			"/sign-up/email": {
+				window: 60,
+				max: 5,
+			},
+		},
+	},
 	session: {
 		expiresIn: 60 * 60 * 24, // 24 hours (seconds)
 		updateAge: 60 * 60, // refresh every hour
@@ -68,6 +83,14 @@ export const auth = betterAuth({
 		crossSubDomainCookies: {
 			enabled: !!env.COOKIE_DOMAIN,
 			domain: env.COOKIE_DOMAIN,
+		},
+		// Explicitly set SameSite=Lax on session cookies. This is the primary
+		// CSRF mitigation: browsers do not send SameSite=Lax cookies on
+		// cross-site POST/PUT/PATCH/DELETE requests. Upgrading to "strict"
+		// would also block top-level cross-site navigations.
+		cookieAttributes: {
+			sameSite: "lax",
+			httpOnly: true,
 		},
 		database: {
 			generateId: "uuid",

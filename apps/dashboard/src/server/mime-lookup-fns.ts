@@ -11,7 +11,7 @@ const batchItemSchema = z.object({
 
 /** Batch-resolve MIME hints / path lookups for secrets list (no secret values). */
 export const resolveSecretMimeBatchServerFn = createServerFn({ method: "POST" })
-	.inputValidator((d) => z.object({ items: z.array(batchItemSchema) }).parse(d))
+	.validator((d) => z.object({ items: z.array(batchItemSchema) }).parse(d))
 	.handler(async ({ data }) => {
 		return data.items.map((item) => {
 			const resolved = resolveMimeServer(item)
@@ -26,7 +26,7 @@ export const resolveSecretMimeBatchServerFn = createServerFn({ method: "POST" })
 	})
 
 export const inferFileMimeServerFn = createServerFn({ method: "POST" })
-	.inputValidator((d) =>
+	.validator((d) =>
 		z
 			.object({
 				filename: z.string(),
@@ -44,7 +44,7 @@ export const inferFileMimeServerFn = createServerFn({ method: "POST" })
 	})
 
 export const inferBinarySecretMimeServerFn = createServerFn({ method: "POST" })
-	.inputValidator((d) =>
+	.validator((d) =>
 		z
 			.object({
 				name: z.string(),
