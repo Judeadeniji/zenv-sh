@@ -62,7 +62,7 @@ export function CreateProjectDialog({ orgId, trigger }: CreateProjectDialogProps
 				}
 			}}
 		>
-			<DialogTrigger render={trigger} nativeButton={false} />
+			<DialogTrigger render={trigger} nativeButton={true} />
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>New project</DialogTitle>
