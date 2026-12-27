@@ -157,6 +157,15 @@ export function useCreateOrg() {
 			const { crypto } = useAuthStore.getState()
 			if (!crypto) throw new Error("Vault must be unlocked")
 
+			// Generate the organization keypair client-side before creating the
+			// organization; only the public key and the creator's wrapped private
+			// key are uploaded.
+			const { publicKey, privateKey } = generateKeypair()
+			const wrappedOrgPrivateKey = wrapWithPublicKey(privateKey, crypto.publicKey)
+			privateKey.fill(0)
+			const publicKeyB64 = toBase64(publicKey)
+			const wrappedOrgPrivateKeyB64 = toBase64(wrappedOrgPrivateKey)
+
 			const { data, error } = await authClient.organization.create({
 				name,
 				slug: slugify(name),
@@ -164,25 +173,50 @@ export function useCreateOrg() {
 					"__zenv-org": true,
 				},
 			})
-			if (error || !data) throw new Error(error.message || "Failed to create organization")
+			if (error || !data) throw new Error(error?.message || "Failed to create organization")
 
-			// Generate the organization keypair client-side; only the public key
-			// and the creator's wrapped private key are uploaded.
-			const { publicKey, privateKey } = generateKeypair()
-			const wrappedOrgPrivateKey = wrapWithPublicKey(privateKey, crypto.publicKey)
-			privateKey.fill(0)
-
-			const { error: keyErr } = await api().POST("/orgs/{orgID}/keypair", {
-				params: { path: { orgID: data.id } },
-				body: {
-					public_key: toBase64(publicKey),
-					wrapped_org_private_key: toBase64(wrappedOrgPrivateKey),
-				},
-			})
-			if (keyErr) {
-				throw new Error(
-					(keyErr as { error?: string })?.error || "Failed to initialize organization keypair",
+			let keypairFailure: string | null = null
+			try {
+				const { error: keyErr, response: keypairResponse } = await api().POST(
+					"/orgs/{orgID}/keypair",
+					{
+						params: { path: { orgID: data.id } },
+						body: {
+							public_key: publicKeyB64,
+							wrapped_org_private_key: wrappedOrgPrivateKeyB64,
+						},
+					},
 				)
+				if (keyErr || !keypairResponse.ok) {
+					keypairFailure =
+						(keyErr as { error?: string })?.error ||
+						`Failed to initialize organization keypair (HTTP ${keypairResponse.status})`
+				}
+			} catch (err) {
+				keypairFailure =
+					err instanceof Error ? err.message : "Failed to initialize organization keypair"
+			}
+
+			if (keypairFailure) {
+				// The organization was created before the client could upload its
+				// key material. Roll it back so a failure never leaves an orphaned
+				// organization without an organization keypair.
+				let rollbackFailure: string | null = null
+				try {
+					const { error: rollbackErr } = await authClient.organization.delete({
+						organizationId: data.id,
+					})
+					if (rollbackErr) rollbackFailure = rollbackErr.message || "unknown error"
+				} catch (err) {
+					rollbackFailure = err instanceof Error ? err.message : "unknown error"
+				}
+				await qc.invalidateQueries({ queryKey: queryKeys.orgs.all })
+				if (rollbackFailure) {
+					throw new Error(
+						`${keypairFailure}. The organization was created but could not be rolled back: ${rollbackFailure}`,
+					)
+				}
+				throw new Error(keypairFailure)
 			}
 
 			return data
@@ -221,16 +255,19 @@ export function useEnsureOrgKeypair() {
 			const wrappedOrgPrivateKey = wrapWithPublicKey(privateKey, crypto.publicKey)
 			privateKey.fill(0)
 
-			const { data, error } = await api().POST("/orgs/{orgID}/keypair", {
+			const {
+				data,
+				error,
+				response: createResponse,
+			} = await api().POST("/orgs/{orgID}/keypair", {
 				params: { path: { orgID: orgId } },
 				body: {
 					public_key: toBase64(publicKey),
 					wrapped_org_private_key: toBase64(wrappedOrgPrivateKey),
 				},
 			})
+			if (createResponse.status === 409) return null
 			if (error || !data) {
-				const status = (error as { status?: number })?.status
-				if (status === 409) return null
 				throw new Error(
 					(error as { error?: string })?.error || "Failed to initialize organization keypair",
 				)
