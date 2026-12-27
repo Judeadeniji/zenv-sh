@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
@@ -19,17 +20,66 @@ import (
 	"github.com/Judeadeniji/zenv-sh/api/internal/middleware"
 	"github.com/Judeadeniji/zenv-sh/api/internal/store/gen/zenv/public/model"
 	"github.com/Judeadeniji/zenv-sh/api/internal/store/gen/zenv/public/table"
+	"github.com/redis/go-redis/v9"
 )
 
 // AuthHandler handles vault setup, unlock, and user state endpoints.
 // Identity (signup, login, logout) is handled by the standalone auth server.
 type AuthHandler struct {
 	db       *sql.DB
+	rdb      *redis.Client
 	identity *middleware.IdentitySession
 }
 
-func NewAuthHandler(db *sql.DB, identity *middleware.IdentitySession) *AuthHandler {
-	return &AuthHandler{db: db, identity: identity}
+func NewAuthHandler(db *sql.DB, rdb *redis.Client, identity *middleware.IdentitySession) *AuthHandler {
+	return &AuthHandler{db: db, rdb: rdb, identity: identity}
+}
+
+// Auth rate-limiting thresholds for vault unlock brute-force protection.
+//
+// maxUnlockFailures is the number of failed unlock attempts allowed within the
+// unlockFailWindow before the user is temporarily locked out.
+const (
+	maxUnlockFailures = 5
+	unlockFailWindow  = 15 * time.Minute
+)
+
+// unlockFailureKey returns the Redis key used to track failed unlock attempts
+// for a given user.
+func unlockFailureKey(userID string) string {
+	return "zenv:auth:unlock_failures:" + userID
+}
+
+// checkUnlockRateLimit returns false (with a 429-worthy result) when the user
+// is currently locked out due to too many recent failed unlock attempts.
+func (h *AuthHandler) checkUnlockRateLimit(ctx context.Context, userID string) (bool, error) {
+	if h.rdb == nil {
+		return true, nil
+	}
+	n, err := h.rdb.Get(ctx, unlockFailureKey(userID)).Int()
+	if err != nil && err != redis.Nil {
+		return true, err
+	}
+	if n >= maxUnlockFailures {
+		return false, nil
+	}
+	return true, nil
+}
+
+// recordUnlockFailure increments the failed-unlock counter for a user and sets
+// the window expiry on first failure.
+func (h *AuthHandler) recordUnlockFailure(ctx context.Context, userID string) error {
+	if h.rdb == nil {
+		return nil
+	}
+	pipe := h.rdb.TxPipeline()
+	incr := pipe.Incr(ctx, unlockFailureKey(userID))
+	pipe.Expire(ctx, unlockFailureKey(userID), unlockFailWindow)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return err
+	}
+	_ = incr
+	return nil
 }
 
 // ErrorResponse is returned on all error responses.
@@ -108,6 +158,16 @@ func (h *AuthHandler) Unlock(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, _ := uuid.Parse(sess.UserID)
 
+	// Reject brute-force attempts: if the user has too many recent failed
+	// unlock attempts, lock them out with 429 before any key comparison.
+	locked, err := h.checkUnlockRateLimit(r.Context(), userID.String())
+	if err != nil {
+		slog.Error("unlock: rate limit check", "error", err)
+	} else if !locked {
+		writeJSON(w, http.StatusTooManyRequests, ErrorResponse{Error: "too many failed unlock attempts — try again later"})
+		return
+	}
+
 	var req UnlockRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request body"})
@@ -138,6 +198,10 @@ func (h *AuthHandler) Unlock(w http.ResponseWriter, r *http.Request) {
 
 	// Constant-time comparison to prevent timing attacks.
 	if subtle.ConstantTimeCompare(submittedHash, identity.AuthKeyHash) != 1 {
+		// Record the failed attempt for brute-force lockout (best-effort).
+		if rErr := h.recordUnlockFailure(r.Context(), userID.String()); rErr != nil {
+			slog.Error("unlock: record failure", "error", rErr)
+		}
 		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "wrong Vault Key"})
 		return
 	}
@@ -238,33 +302,10 @@ func (h *AuthHandler) SetupVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Idempotent retry: if a vault already exists, allow the exact same vault
-	// (matching auth_key_hash proof) to re-confirm setup and unlock the session.
-	// This lets a client retry after a lost response without rotating keys.
+	// A vault may only be set up once per account. A duplicate setup attempt
+	// (even with identical material) conflicts with the existing identity.
 	if sess.HasIdentity {
-		var existing model.Identities
-		err := SELECT(table.Identities.ID, table.Identities.AuthKeyHash).
-			FROM(table.Identities).
-			WHERE(table.Identities.IdentityID.EQ(UUID(userID))).
-			Query(h.db, &existing)
-		if err != nil {
-			if errors.Is(err, qrm.ErrNoRows) {
-				writeJSON(w, http.StatusConflict, ErrorResponse{Error: "vault already set up for this account"})
-				return
-			}
-			slog.Error("setup-vault: load existing identity", "error", err)
-			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to set up vault"})
-			return
-		}
-		if subtle.ConstantTimeCompare(existing.AuthKeyHash, authKeyHash) != 1 {
-			writeJSON(w, http.StatusConflict, ErrorResponse{Error: "vault already set up for this account"})
-			return
-		}
-		h.markVaultUnlocked(r)
-		writeJSON(w, http.StatusCreated, SetupVaultResponse{
-			UserID:             existing.ID.String(),
-			VaultSetupComplete: true,
-		})
+		writeJSON(w, http.StatusConflict, ErrorResponse{Error: "vault already set up for this account"})
 		return
 	}
 	wrappedDEK, err := decodeBase64Field(req.WrappedDEK, "wrapped_dek")
@@ -322,20 +363,13 @@ func (h *AuthHandler) SetupVault(w http.ResponseWriter, r *http.Request) {
 		now,
 	).Exec(h.db); err != nil {
 		// Handle a concurrent retry that inserted the identity first: if the
-		// stored proof matches this request, treat it as a successful retry.
+		// stored proof matches this request, it is still a duplicate setup —
+		// reject with 409 rather than re-confirming (201).
 		var existing model.Identities
 		if lookupErr := SELECT(table.Identities.ID, table.Identities.AuthKeyHash).
 			FROM(table.Identities).
 			WHERE(table.Identities.IdentityID.EQ(UUID(userID))).
 			Query(h.db, &existing); lookupErr == nil {
-			if subtle.ConstantTimeCompare(existing.AuthKeyHash, authKeyHash) == 1 {
-				h.markVaultUnlocked(r)
-				writeJSON(w, http.StatusCreated, SetupVaultResponse{
-					UserID:             existing.ID.String(),
-					VaultSetupComplete: true,
-				})
-				return
-			}
 			writeJSON(w, http.StatusConflict, ErrorResponse{Error: "vault already set up for this account"})
 			return
 		}

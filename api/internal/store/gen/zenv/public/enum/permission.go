@@ -12,7 +12,15 @@ import "github.com/go-jet/jet/v2/postgres"
 var Permission = &struct {
 	Read      postgres.StringExpression
 	ReadWrite postgres.StringExpression
+	Create    postgres.StringExpression
+	Update    postgres.StringExpression
+	Delete    postgres.StringExpression
+	Write     postgres.StringExpression
 }{
 	Read:      postgres.NewEnumValue("read"),
 	ReadWrite: postgres.NewEnumValue("read_write"),
+	Create:    postgres.NewEnumValue("create"),
+	Update:    postgres.NewEnumValue("update"),
+	Delete:    postgres.NewEnumValue("delete"),
+	Write:     postgres.NewEnumValue("write"),
 }

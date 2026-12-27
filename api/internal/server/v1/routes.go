@@ -16,7 +16,7 @@ import (
 func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *auth_client.Client) {
 	identity := middleware.NewIdentitySession(db, rdb, ac)
 	ta := middleware.NewTokenAuth(db)
-	auth := handler.NewAuthHandler(db, identity)
+	auth := handler.NewAuthHandler(db, rdb, identity)
 	recovery := handler.NewRecoveryHandler(db, identity)
 	secrets := handler.NewSecretsHandler(db)
 	tokens := handler.NewTokensHandler(db)
@@ -30,6 +30,7 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 	// Identity session routes — verified via session cookie or Bearer token
 	r.Group(func(r chi.Router) {
 		r.Use(identity.RequireSession)
+		r.Use(middleware.CSRF)
 
 		r.Get("/auth/me", auth.Me)
 		r.Post("/auth/setup-vault", auth.SetupVault)
@@ -58,6 +59,7 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 	r.Group(func(r chi.Router) {
 		r.Use(identity.RequireSession)
 		r.Use(identity.RequireVaultUnlocked)
+		r.Use(middleware.CSRF)
 		r.Use(middleware.UsageMetering(rdb))
 
 		r.Get("/projects/{projectID}/usage", usage.View)
@@ -148,15 +150,24 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 		r.Get("/secrets/{nameHash}", secrets.Get)
 		r.Get("/secrets/{nameHash}/versions", secrets.Versions)
 
-		// Secrets — write operations (require read_write permission)
+		// Secrets — write operations (granular permission checks)
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.RequireWrite)
 
-			r.Post("/secrets", secrets.Create)
-			r.Put("/secrets/{nameHash}", secrets.Update)
-			r.Patch("/secrets/{nameHash}/metadata", secrets.PatchMetadata)
-			r.Post("/secrets/{nameHash}/rollback", secrets.Rollback)
-			r.Delete("/secrets/{nameHash}", secrets.Delete)
+			r.Group(func(r chi.Router) {
+				r.Use(middleware.RequireCreate)
+				r.Post("/secrets", secrets.Create)
+			})
+			r.Group(func(r chi.Router) {
+				r.Use(middleware.RequireUpdate)
+				r.Put("/secrets/{nameHash}", secrets.Update)
+				r.Patch("/secrets/{nameHash}/metadata", secrets.PatchMetadata)
+				r.Post("/secrets/{nameHash}/rollback", secrets.Rollback)
+			})
+			r.Group(func(r chi.Router) {
+				r.Use(middleware.RequireDelete)
+				r.Delete("/secrets/{nameHash}", secrets.Delete)
+			})
 		})
 	})
 }
