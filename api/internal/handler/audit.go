@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/csv"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -85,6 +86,19 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 	projectID, err := uuid.Parse(projectIDStr)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project_id"})
+		return
+	}
+
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	if !requireOrgMember(w, r, h.db, orgID) {
 		return
 	}
 
@@ -234,6 +248,19 @@ func (h *AuditHandler) Export(w http.ResponseWriter, r *http.Request) {
 	projectID, err := uuid.Parse(projectIDStr)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid project_id"})
+		return
+	}
+
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	if !requireOrgMember(w, r, h.db, orgID) {
 		return
 	}
 

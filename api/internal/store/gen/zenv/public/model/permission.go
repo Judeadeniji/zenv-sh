@@ -14,11 +14,19 @@ type Permission string
 const (
 	Permission_Read      Permission = "read"
 	Permission_ReadWrite Permission = "read_write"
+	Permission_Create    Permission = "create"
+	Permission_Update    Permission = "update"
+	Permission_Delete    Permission = "delete"
+	Permission_Write     Permission = "write"
 )
 
 var PermissionAllValues = []Permission{
 	Permission_Read,
 	Permission_ReadWrite,
+	Permission_Create,
+	Permission_Update,
+	Permission_Delete,
+	Permission_Write,
 }
 
 func (e *Permission) Scan(value interface{}) error {
@@ -37,6 +45,14 @@ func (e *Permission) Scan(value interface{}) error {
 		*e = Permission_Read
 	case "read_write":
 		*e = Permission_ReadWrite
+	case "create":
+		*e = Permission_Create
+	case "update":
+		*e = Permission_Update
+	case "delete":
+		*e = Permission_Delete
+	case "write":
+		*e = Permission_Write
 	default:
 		return errors.New("jet: Invalid scan value '" + enumValue + "' for Permission enum")
 	}

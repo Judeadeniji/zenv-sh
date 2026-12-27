@@ -21,7 +21,14 @@ import { projectRotations, projects } from "./project.js";
 // Drizzle handles the 'CREATE TYPE' statements for these
 export const vaultKeyTypeEnum = pgEnum("vault_key_type", ["pin", "passphrase"]);
 export const environmentEnum = pgEnum("environment", ["development", "staging", "production"]);
-export const permissionEnum = pgEnum("permission", ["read", "read_write"]);
+export const permissionEnum = pgEnum("permission", [
+	"read",
+	"create",
+	"update",
+	"delete",
+	"write",
+	"read_write",
+]);
 export const recoveryStatusEnum = pgEnum("recovery_status", [
     "pending",
     "approved",

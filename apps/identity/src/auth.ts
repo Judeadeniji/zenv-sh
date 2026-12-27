@@ -69,6 +69,14 @@ export const auth = betterAuth({
 			enabled: !!env.COOKIE_DOMAIN,
 			domain: env.COOKIE_DOMAIN,
 		},
+		// Explicitly set SameSite=Lax on session cookies. This is the primary
+		// CSRF mitigation: browsers do not send SameSite=Lax cookies on
+		// cross-site POST/PUT/PATCH/DELETE requests. Upgrading to "strict"
+		// would also block top-level cross-site navigations.
+		cookieAttributes: {
+			sameSite: "lax",
+			httpOnly: true,
+		},
 		database: {
 			generateId: "uuid",
 		},

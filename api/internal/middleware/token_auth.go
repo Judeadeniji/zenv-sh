@@ -27,13 +27,42 @@ type TokenInfo struct {
 	TokenID     string
 	ProjectID   string
 	Environment model.Environment
-	Permission  model.Permission // "read" or "read_write"
+	Permission  model.Permission // read | create | update | delete | write | read_write
 	CreatedBy   string           // zEnv user ID of the token creator
 }
 
-// IsWriteAllowed returns true if this token has write permission.
+// IsWriteAllowed returns true if this token may perform any write operation.
 func (t *TokenInfo) IsWriteAllowed() bool {
-	return t.Permission == "read_write"
+	switch t.Permission {
+	case model.Permission_Create, model.Permission_Update, model.Permission_Delete,
+		model.Permission_Write, model.Permission_ReadWrite:
+		return true
+	}
+	return false
+}
+
+// CanRead reports whether the token may read secrets.
+func (t *TokenInfo) CanRead() bool {
+	return t.Permission == model.Permission_Read || t.Permission == model.Permission_ReadWrite
+}
+
+// CanCreate reports whether the token may create secrets.
+func (t *TokenInfo) CanCreate() bool {
+	return t.Permission == model.Permission_Create ||
+		t.Permission == model.Permission_Write || t.Permission == model.Permission_ReadWrite
+}
+
+// CanUpdate reports whether the token may update/overwrite secrets, patch
+// metadata, or roll back versions.
+func (t *TokenInfo) CanUpdate() bool {
+	return t.Permission == model.Permission_Update ||
+		t.Permission == model.Permission_Write || t.Permission == model.Permission_ReadWrite
+}
+
+// CanDelete reports whether the token may delete secrets.
+func (t *TokenInfo) CanDelete() bool {
+	return t.Permission == model.Permission_Delete ||
+		t.Permission == model.Permission_Write || t.Permission == model.Permission_ReadWrite
 }
 
 // GetTokenInfo retrieves token info from the request context.
@@ -124,12 +153,49 @@ func (ta *TokenAuth) Authenticate(next http.Handler) http.Handler {
 	})
 }
 
-// RequireWrite rejects requests from read-only tokens.
+// RequireWrite rejects requests from tokens without any write permission.
 func RequireWrite(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := GetTokenInfo(r.Context())
 		if info == nil || !info.IsWriteAllowed() {
 			jsonError(w, "write permission required", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireCreate rejects tokens that cannot create secrets.
+func RequireCreate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := GetTokenInfo(r.Context())
+		if info == nil || !info.CanCreate() {
+			jsonError(w, "create permission required", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireUpdate rejects tokens that cannot update secrets, patch metadata,
+// or roll back versions.
+func RequireUpdate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := GetTokenInfo(r.Context())
+		if info == nil || !info.CanUpdate() {
+			jsonError(w, "update permission required", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireDelete rejects tokens that cannot delete secrets.
+func RequireDelete(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := GetTokenInfo(r.Context())
+		if info == nil || !info.CanDelete() {
+			jsonError(w, "delete permission required", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
