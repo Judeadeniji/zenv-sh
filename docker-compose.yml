@@ -1,6 +1,24 @@
+# zEnv production stack: one supported deployment path.
+#
+# Bundled Postgres/Redis (single host):
+#   docker compose -p zenv-prod --profile local --profile app up -d --build
+#   (or: make prod-up)
+#
+# External Postgres/Redis (managed services):
+#   Set DATABASE_URL and REDIS_URL in .env, then:
+#   docker compose -p zenv-prod --profile app up -d --build
+#   (or: make prod-up-external)
+#
+# The -p zenv-prod project name isolates production containers/volumes
+# from the dev stack (zenv-dev); always pass it for direct compose use.
+#
+# Migrations run once in the `migrate` service; api and auth wait for it
+# to complete successfully before starting.
+
 services:
   # ==========================================================================
-  # Infrastructure – only started with --profile local
+  # Infrastructure: bundled datastores, only with --profile local.
+  # Ports bind to loopback only; nothing here is internet-facing.
   # ==========================================================================
 
   postgres:
@@ -9,18 +27,22 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-zenv}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Missing POSTGRES_PASSWORD}
+      # Empty password makes the postgres image refuse to start, so a
+      # copied-but-unedited .env fails closed instead of running with a
+      # guessable credential.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-zenv}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zenv}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zenv} -d ${POSTGRES_DB:-zenv}"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
+      start_period: 10s
     stop_grace_period: 30s
     ports:
-      - "5434:5432"      # map host port 5434 → container port 5432
+      - "127.0.0.1:5434:5432"
     networks:
       - internal
 
@@ -28,22 +50,194 @@ services:
     profiles: ["local"]
     image: redis:7-alpine
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    # Refuse to start without a password: Redis holds sessions,
+    # rate-limit state, vault-unlock state, and the audit queue.
+    #
+    # Persistence: AOF (appendonly) plus RDB snapshots. Upgrading a
+    # volume created by the old snapshot-only config needs care: with
+    # appendonly on and no appendonlydir, Redis would ignore dump.rdb
+    # and start empty. So when only a snapshot exists, first load it
+    # in a loopback-only instance and CONFIG SET appendonly yes, which
+    # writes an AOF from the loaded dataset, then start normally.
+    #
+    # Conversion is a recoverable state machine, because appendonlydir
+    # can exist before the first AOF rewrite commits a complete base
+    # file: a marker is persisted before AOF is enabled and removed
+    # only after the rewrite is verified and the original snapshot is
+    # preserved as dump.rdb.pre-aof-backup. While the marker exists
+    # the final server has never admitted writes, so on restart any
+    # partial appendonlydir is discarded and conversion redoes from
+    # the preserved snapshot. Any failure exits instead of coming up
+    # healthy but empty. Renaming the snapshot also means rolling
+    # back to the old snapshot-only config cannot silently reopen the
+    # stale pre-conversion dataset; see the self-hosting docs for the
+    # deliberate rollback procedure.
+    #
+    # The sh wrapper bypasses the image entrypoint's privilege drop
+    # (it only applies when redis-server is the first argument), so
+    # hand redis-server back to docker-entrypoint.sh, which drops to
+    # the redis user via gosu. chown first repairs root-owned files
+    # left by earlier root-run wrappers.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        if [ -z "$$REDIS_PASSWORD" ]; then
+          echo "REDIS_PASSWORD is required for the bundled Redis" >&2
+          exit 1
+        fi
+        marker=/data/.zenv-aof-conversion-in-progress
+        backup=/data/dump.rdb.pre-aof-backup
+        chown -R redis:redis /data
+        # Interrupted after conversion completed and the snapshot was
+        # preserved, but before the marker was cleared: the AOF is
+        # complete, so just clear the marker and start normally.
+        if [ -f "$$marker" ] && [ ! -f /data/dump.rdb ] && [ -f "$$backup" ] \
+            && [ -f /data/appendonlydir/appendonly.aof.manifest ]; then
+          echo "redis: snapshot conversion already complete, clearing marker" >&2
+          rm -f "$$marker"
+          sync
+        fi
+        # Convert when a snapshot exists and either a previous
+        # conversion was interrupted (marker present, partial AOF
+        # cannot be trusted), no AOF exists yet, or an AOF directory
+        # without a manifest was left by the pre-marker conversion.
+        if [ -f /data/dump.rdb ] && { [ -f "$$marker" ] \
+            || [ ! -f /data/appendonlydir/appendonly.aof.manifest ]; }; then
+          echo "redis: converting snapshot-only data to append-only file" >&2
+          printf 'conversion in progress; dump.rdb is authoritative\n' > "$$marker.tmp"
+          mv "$$marker.tmp" "$$marker"
+          chown redis:redis "$$marker"
+          sync
+          # Safe to discard: while the marker exists the final server
+          # has never served writes, so the snapshot is complete.
+          rm -rf /data/appendonlydir
+          docker-entrypoint.sh redis-server --requirepass "$$REDIS_PASSWORD" \
+            --appendonly no --save '' --bind 127.0.0.1 \
+            --protected-mode yes --daemonize yes \
+            --dir /data --dbfilename dump.rdb
+          attempts=0
+          until redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" ping 2>/dev/null | grep -q PONG; do
+            attempts=$$((attempts + 1))
+            if [ "$$attempts" -ge 120 ]; then
+              echo "redis: conversion instance did not start; refusing to serve empty state" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          keys_before=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" DBSIZE)
+          # Keys with a TTL may legitimately expire while the rewrite
+          # runs, so record how many could disappear. The final
+          # check allows a decrease up to this count, but still
+          # rejects an increase or losing non-volatile keys, which
+          # is what an empty or incomplete AOF would look like.
+          volatile_before=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" INFO keyspace | awk '/^db0:/ && match($$0, /expires=[0-9]+/) { sum += substr($$0, RSTART + 8, RLENGTH - 8) } END { print sum + 0 }')
+          redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" CONFIG SET appendfsync always >/dev/null
+          redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" CONFIG SET appendonly yes >/dev/null
+          # Wait for the rewrite to commit a base AOF, not merely for
+          # the in-progress flag to read 0 before it starts.
+          attempts=0
+          while :; do
+            info=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" INFO persistence 2>/dev/null || true)
+            if printf '%s' "$$info" | grep -q '^aof_last_bgrewrite_status:err'; then
+              echo "redis: AOF rewrite failed; refusing to serve empty state" >&2
+              exit 1
+            fi
+            if printf '%s' "$$info" | grep -q '^aof_rewrite_in_progress:0' \
+                && [ -f /data/appendonlydir/appendonly.aof.manifest ] \
+                && ls /data/appendonlydir/*.base.rdb >/dev/null 2>&1; then
+              break
+            fi
+            attempts=$$((attempts + 1))
+            if [ "$$attempts" -ge 1800 ]; then
+              echo "redis: AOF rewrite did not complete; refusing to serve empty state" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          keys_after=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" DBSIZE)
+          # Expiration-aware: TTL keys may expire during the rewrite,
+          # so a decrease up to the volatile count is expected. An
+          # increase, or losing more keys than could have expired
+          # (including dropping to zero while non-volatile keys
+          # existed), means the AOF cannot be trusted.
+          if [ "$$keys_after" -gt "$$keys_before" ] \
+              || [ $$((keys_before - keys_after)) -gt "$$volatile_before" ]; then
+            echo "redis: key count changed unexpectedly during conversion ($$keys_before -> $$keys_after, $$volatile_before volatile); refusing to continue" >&2
+            exit 1
+          fi
+          if [ "$$keys_before" != "$$keys_after" ]; then
+            echo "redis: $$((keys_before - keys_after)) key(s) expired during conversion" >&2
+          fi
+          redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" SHUTDOWN NOSAVE >/dev/null 2>&1 || true
+          attempts=0
+          while redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" ping >/dev/null 2>&1; do
+            attempts=$$((attempts + 1))
+            if [ "$$attempts" -ge 60 ]; then
+              echo "redis: conversion instance did not stop" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          # Preserve the original snapshot under a name the old
+          # snapshot-only config will not load, then clear the marker
+          # as the commit point. Interruption between the rename and
+          # marker removal is handled at the top of this script.
+          if [ -f "$$backup" ]; then
+            backup="$$backup.$$(date +%Y%m%d%H%M%S)"
+          fi
+          mv /data/dump.rdb "$$backup"
+          chown redis:redis "$$backup"
+          sync
+          rm -f "$$marker"
+          sync
+          echo "redis: snapshot conversion complete; original snapshot preserved at $$backup" >&2
+        fi
+        if [ -f "$$marker" ]; then
+          echo "redis: conversion marker present but snapshot missing; refusing to serve possibly empty state" >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh redis-server --requirepass "$$REDIS_PASSWORD" \
+          --appendonly yes --save 3600 1 --save 300 100 --save 60 10000 --dir /data
     volumes:
       - redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
+      start_period: 5s
     stop_grace_period: 30s
     ports:
-      - "6379:6379"      # map host port 6379 → container port 6379
+      - "127.0.0.1:6379:6379"
     networks:
       - internal
 
-  # --------------------------------------------------------------------------
-  # Application services – started only with --profile app (or explicitly)
-  # --------------------------------------------------------------------------
+  # ==========================================================================
+  # Application services: --profile app
+  # ==========================================================================
+
+  # One-shot migration job. Runs the journal migrations under an
+  # advisory lock, then exits. api/auth wait for successful completion.
+  migrate:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+      target: auth
+    restart: "no"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable}
+    command: ["node", "dist/migrate.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    networks:
+      - internal
 
   api:
     profiles: ["app"]
@@ -52,20 +246,31 @@ services:
       dockerfile: api/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
-      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:-}@redis:6379/0}
+      # Internal address of the auth server; no need to hairpin via Caddy.
+      AUTH_SERVER_URL: ${AUTH_SERVER_URL:-http://auth:3000/api/auth}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://${APP_DOMAIN:-app.zenv.localhost}}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
+      # Bundled datastores only: required: false keeps the external
+      # (app-only) profile working. The dependency also orders
+      # shutdown: compose stops api before postgres/redis, so the
+      # audit writer can flush its batch while both are still up.
       postgres:
         condition: service_healthy
+        required: false
       redis:
         condition: service_healthy
+        required: false
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 15s
     stop_grace_period: 30s
     networks:
       - internal
@@ -78,11 +283,14 @@ services:
       target: auth
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}
-      APP_URL: ${APP_URL:?set APP_URL}
-      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:-}@redis:6379/0}
+      NODE_ENV: production
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET (at least 32 characters)}
+      # Origin only, no /api/auth suffix: Better Auth appends the path.
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://${AUTH_DOMAIN:-auth.zenv.localhost}}
+      APP_URL: ${APP_URL:-https://${APP_DOMAIN:-app.zenv.localhost}}
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-https://${APP_DOMAIN:-app.zenv.localhost}}
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       PORT: 3000
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
@@ -90,13 +298,20 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
+        required: false
+      redis:
+        condition: service_healthy
+        required: false
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 15s
     stop_grace_period: 30s
     networks:
       - internal
@@ -108,16 +323,18 @@ services:
       dockerfile: Dockerfile.node
       target: web
       args:
-        VITE_AUTH_URL: ${VITE_AUTH_URL:-https://${AUTH_DOMAIN}}
-        VITE_API_URL: ${VITE_API_URL:-https://${API_DOMAIN}/v1}
+        VITE_AUTH_URL: ${VITE_AUTH_URL:-https://${AUTH_DOMAIN:-auth.zenv.localhost}}
+        VITE_API_URL: ${VITE_API_URL:-https://${API_DOMAIN:-api.zenv.localhost}/v1}
     restart: unless-stopped
     environment:
+      NODE_ENV: production
       PORT: 3000
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 20s
     stop_grace_period: 30s
     networks:
       - internal
@@ -135,14 +352,19 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     environment:
-      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
-      AUTH_DOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN}
-      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
-      ACME_EMAIL: ${ACME_EMAIL:-}
+      APP_DOMAIN: ${APP_DOMAIN:-app.zenv.localhost}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:-auth.zenv.localhost}
+      API_DOMAIN: ${API_DOMAIN:-api.zenv.localhost}
+      # Caddy's {$ACME_EMAIL:default} only applies when the variable is
+      # absent, not empty, so default here where empty also counts.
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
     depends_on:
-      - api
-      - auth
-      - web
+      api:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+      web:
+        condition: service_healthy
     stop_grace_period: 30s
     networks:
       - internal

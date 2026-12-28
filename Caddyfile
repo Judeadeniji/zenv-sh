@@ -1,5 +1,7 @@
 {
-	email {$ACME_EMAIL}
+	# ACME_EMAIL is optional; when set it is used for the Let's Encrypt
+	# account. For *.localhost domains Caddy uses its internal CA.
+	email {$ACME_EMAIL:admin@example.com}
 }
 
 {$APP_DOMAIN} {

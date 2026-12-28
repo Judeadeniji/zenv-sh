@@ -1,14 +1,32 @@
 ---
 title: Docker Compose
-description: Self-host the entire zEnv stack with Docker Compose -- API server, auth server, Postgres, and Redis.
+description: "Self-host the entire zEnv stack with Docker Compose: dashboard, API server, auth server, Postgres, Redis, and Caddy."
 ---
 
 import Steps from '@components/Steps.astro';
+
+There is one supported deployment path: the `docker-compose.yml` at the
+repository root. The `app` profile runs the application services
+(dashboard, API, auth, Caddy, and a one-shot migration job); the `local`
+profile adds bundled Postgres and Redis for single-host deployments.
+For managed datastores, set `DATABASE_URL` and `REDIS_URL` and start
+only the `app` profile.
+
+Production runs in its own Compose project, `zenv-prod`, separate from
+the development stack (`zenv-dev`), so development commands such as
+`make dev-down` can never delete production volumes. Always pass
+`-p zenv-prod` when using `docker compose` directly, or use the
+`make prod-*` targets, which also refuse to start with empty or
+development-default secrets. If you ran an older version without the
+project name, its volumes live under the old project name and are not
+picked up automatically; migrate them deliberately before switching.
 
 ## Prerequisites
 
 - Docker Engine 20.10+
 - Docker Compose v2
+- Three DNS records (app, auth, api subdomains) pointing at your host,
+  for production TLS via Let's Encrypt
 
 ## Setup
 
@@ -23,111 +41,158 @@ import Steps from '@components/Steps.astro';
 
 2. **Configure environment**
 
-   Copy the example config and fill in your values:
-
    ```bash
    cp .env.example .env
    ```
 
-   At minimum, set these three secrets:
+   Set your domains and fill in the three secrets. Empty secrets fail
+   closed: Postgres and Redis refuse to start, and the auth server
+   rejects a `BETTER_AUTH_SECRET` shorter than 32 characters. Generate
+   values with `openssl rand -hex 32`.
 
-   ```bash
-   POSTGRES_PASSWORD=<generate-a-strong-password>
-   REDIS_PASSWORD=<generate-a-strong-password>
-   BETTER_AUTH_SECRET=<random-string-at-least-32-chars>
-   ```
+   For a local production-like stack on `*.zenv.localhost` domains, use
+   `.env.prod.example` instead.
 
 3. **Start the stack**
 
-   ```bash
-   docker compose -f docker-compose.prod.yml up -d
-   ```
-
-   This starts four services:
-   - **postgres** -- PostgreSQL 17 (Alpine)
-   - **redis** -- Redis 7 (Alpine)
-   - **api** -- zEnv API server on port 8080
-   - **auth** -- Auth server on port 3000
-
-4. **Run database migrations**
+   Bundled Postgres and Redis:
 
    ```bash
-   export DATABASE_URL="postgres://zenv:${POSTGRES_PASSWORD}@localhost:5432/zenv?sslmode=disable"
-   make migrate
+   docker compose -p zenv-prod --profile local --profile app up -d --build
    ```
 
-5. **Verify**
-
-   Check that the API server is running:
+   External (managed) Postgres and Redis, with `DATABASE_URL` and
+   `REDIS_URL` set in `.env`:
 
    ```bash
-   curl http://localhost:8080/health
+   docker compose -p zenv-prod --profile app up -d --build
    ```
+
+   This starts:
+   - **postgres** / **redis**: bundled datastores (local profile only),
+     bound to loopback ports 5434/6379 for local debugging
+   - **migrate**: one-shot job that applies database migrations under
+     an advisory lock, then exits
+   - **api**: zEnv API server
+   - **auth**: auth server
+   - **web**: dashboard
+   - **caddy**: reverse proxy terminating TLS for the three domains
+
+   The API and auth server wait for `migrate` to complete successfully,
+   so there is no manual migration step.
+
+4. **Verify**
+
+   ```bash
+   curl https://api.yourdomain.com/health
+   curl https://auth.yourdomain.com/api/health
+   ```
+
+   Then open `https://app.yourdomain.com`.
 
 </Steps>
 
 ## Environment Variables Reference
 
-### Postgres
+### Domains
 
 | Variable | Default | Description |
 |---|---|---|
-| `POSTGRES_USER` | `zenv` | Database user |
-| `POSTGRES_PASSWORD` | (required) | Database password |
-| `POSTGRES_DB` | `zenv` | Database name |
+| `APP_DOMAIN` | `app.zenv.localhost` | Dashboard domain |
+| `AUTH_DOMAIN` | `auth.zenv.localhost` | Auth server domain |
+| `API_DOMAIN` | `api.zenv.localhost` | API domain |
+| `ACME_EMAIL` | (empty) | Let's Encrypt account email; leave empty for local domains |
 
-### Redis
+`BETTER_AUTH_URL`, `APP_URL`, `TRUSTED_ORIGINS`, and `CORS_ORIGINS`
+default to the corresponding `https://` domain origins and rarely need
+overriding. `BETTER_AUTH_URL` is an origin only, with no `/api/auth`
+suffix.
+
+### Datastores
 
 | Variable | Default | Description |
 |---|---|---|
-| `REDIS_PASSWORD` | (required) | Redis authentication password |
-
-### API Server
-
-| Variable | Default | Description |
-|---|---|---|
-| `API_PORT` | `8080` | Host port for the API |
-| `CORS_ORIGINS` | (empty) | Comma-separated allowed origins (CORS and CSRF allowlist; include the dashboard origin) |
-| `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
-
-The API server automatically connects to Postgres and Redis using the Docker Compose internal DNS names (`postgres:5432`, `redis:6379`).
+| `POSTGRES_USER` | `zenv` | Bundled Postgres user |
+| `POSTGRES_PASSWORD` | (required, local profile) | Bundled Postgres password |
+| `POSTGRES_DB` | `zenv` | Bundled Postgres database |
+| `REDIS_PASSWORD` | (required, local profile) | Bundled Redis password |
+| `DATABASE_URL` | (constructed) | External Postgres URL; setting it switches off the bundled database construction |
+| `REDIS_URL` | (constructed) | External Redis URL; use `rediss://` for managed TLS Redis |
 
 ### Auth Server
 
 | Variable | Default | Description |
 |---|---|---|
-| `AUTH_PORT` | `3000` | Host port for the auth server |
 | `BETTER_AUTH_SECRET` | (required) | Secret for session signing (min 32 chars) |
-| `BETTER_AUTH_URL` | `http://localhost:3000` | Public URL of the auth server |
-| `TRUSTED_ORIGINS` | (empty) | Comma-separated trusted origins for CORS |
-| `COOKIE_DOMAIN` | (empty) | Domain for session cookies |
+| `COOKIE_DOMAIN` | (empty) | Parent domain for cross-subdomain session cookies, e.g. `yourdomain.com` |
+
+### API Server
+
+| Variable | Default | Description |
+|---|---|---|
+| `CORS_ORIGINS` | `https://$APP_DOMAIN` | Allowed origins; also the CSRF allowlist, so include the dashboard origin |
+| `LOG_LEVEL` | `info` | Log level |
 
 ### OAuth Providers (Optional)
 
 | Variable | Description |
 |---|---|
-| `GITHUB_CLIENT_ID` | GitHub OAuth app client ID |
-| `GITHUB_CLIENT_SECRET` | GitHub OAuth app client secret |
-| `GOOGLE_CLIENT_ID` | Google OAuth client ID |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth app credentials |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth credentials |
 
 Omit these to disable the respective OAuth provider.
 
 ## Updating
 
-Pull the latest changes and rebuild:
+Bundled Postgres and Redis: quiesce traffic first. Do not replace
+Redis while the API is still serving: during a snapshot-to-AOF
+conversion the converting instance listens only on its own loopback,
+so an already-running API can complete operations whose audit events
+then fail to enqueue and are lost. Stop the writers, let in-flight
+work finish, upgrade, verify, then reopen traffic:
 
 ```bash
+# 1. Stop traffic and writers; datastores stay up so the audit
+#    worker can flush its in-memory batch to Postgres.
+docker compose -p zenv-prod --profile local --profile app stop caddy web api auth
+# 2. Upgrade the application services only (migrations and any
+#    Redis conversion run here). Caddy stays stopped, so public
+#    ingress on ports 80/443 remains blocked while you verify;
+#    starting it now would reopen traffic before step 3.
 git pull origin main
-docker compose -f docker-compose.prod.yml build
-docker compose -f docker-compose.prod.yml up -d
+docker compose -p zenv-prod --profile local --profile app up -d --build migrate api auth web
+# 3. Verify internally, with ingress still blocked: all services
+#    healthy, health endpoints answer inside their containers, and
+#    no audit events were dropped during the upgrade window. A
+#    healthy Redis alone does not prove audit delivery.
+docker compose -p zenv-prod --profile local --profile app ps
+docker compose -p zenv-prod --profile local --profile app exec api wget -qO- http://localhost:8080/health
+docker compose -p zenv-prod --profile local --profile app exec auth wget -qO- http://localhost:3000/api/health
+docker compose -p zenv-prod --profile local --profile app logs api | grep "audit: event dropped" || echo "no dropped audit events"
+# 4. Only after verification passes, start Caddy last to reopen
+#    public ingress, then confirm the public endpoints answer.
+docker compose -p zenv-prod --profile local --profile app up -d caddy
 ```
 
-Run any new migrations after updating:
+External (managed) Postgres and Redis, app profile only. Do not enable
+the `local` profile here: it would start bundled datastores that reject
+the empty bundled-datastore passwords and restart repeatedly.
+
+Use the same ordering as above: stop Caddy with the writers, upgrade
+and verify the application services while ingress is blocked, and
+start Caddy last.
 
 ```bash
-make migrate
+docker compose -p zenv-prod --profile app stop caddy web api auth
+git pull origin main
+docker compose -p zenv-prod --profile app up -d --build migrate api auth web
+# Verify internally as in step 3 above, then reopen ingress:
+docker compose -p zenv-prod --profile app up -d caddy
 ```
+
+The `migrate` job applies any new migrations before the API and auth
+server restart. Migrations are forward-only; there are no down
+migrations.
 
 ## Backup Strategy
 
@@ -136,21 +201,81 @@ make migrate
 The Postgres data is persisted in a Docker volume (`pgdata`). Back it up regularly:
 
 ```bash
-docker compose -f docker-compose.prod.yml exec postgres \
+docker compose -p zenv-prod --profile local exec postgres \
   pg_dump -U zenv zenv > backup-$(date +%Y%m%d).sql
 ```
 
 Restore from a backup:
 
 ```bash
-docker compose -f docker-compose.prod.yml exec -T postgres \
+docker compose -p zenv-prod --profile local exec -T postgres \
   psql -U zenv zenv < backup-20250101.sql
 ```
 
 ### Redis
 
-Redis data is persisted in the `redisdata` volume. It is used for session state and cache. Losing Redis data means active sessions are invalidated (users will need to log in again) but no secrets are lost.
+Redis data is persisted in the `redisdata` volume with append-only
+persistence plus periodic snapshots. It caches session state and holds
+rate limits, vault-unlock state, and the audit queue. Sessions are also
+persisted in Postgres, so losing Redis data does not invalidate active
+sessions, and it loses no secrets. Upgrading a volume
+created by the older snapshot-only configuration is handled at startup:
+the existing snapshot is loaded and converted to an append-only file
+before Redis serves traffic, rather than being ignored. Conversion is
+recoverable if the container stops partway through: a marker file is
+written before the append-only file is enabled and removed only after
+the conversion is verified, so the next start discards any partial
+append-only output and redoes the conversion from the preserved
+snapshot instead of serving empty state. The original snapshot is kept
+in the volume as `dump.rdb.pre-aof-backup`.
+
+Rolling back to the older snapshot-only configuration after conversion
+is not a plain config revert. The preserved snapshot is deliberately
+renamed so the old configuration cannot silently reopen the stale
+pre-conversion dataset, and any writes accepted by the append-only
+instance after conversion exist only in the append-only file. A volume
+backup taken after conversion is not by itself safe to restore under
+the old configuration either: if Redis crashed after conversion but
+before its next snapshot, the backup can hold current append-only data
+without a current `dump.rdb`, and snapshot-only Redis does not replay
+the append-only file, so it would start empty or stale.
+
+To roll back deliberately:
+
+1. Stop the stack and all writers, and back up the whole `redisdata`
+   volume. Keep that backup untouched until the rollback is verified.
+2. Require a verified current RDB snapshot before starting the old
+   configuration. If the volume has no `dump.rdb` known to be current
+   (written after the last writes you need to keep), export one first:
+   load a copy of the volume backup in an isolated Redis instance with
+   append-only persistence enabled, let it finish loading, then run
+   `BGSAVE` and wait for it to complete. Use the resulting `dump.rdb`
+   as the rollback snapshot. Never point the old configuration at a
+   volume whose only current state is in `appendonlydir`.
+3. Retire the previous append-only file from the active volume: move
+   `appendonlydir` out of the volume (or rename it to
+   `appendonlydir.retired-<date>` inside the volume) before starting
+   the old configuration, and keep the retired copy until a later
+   roll-forward is verified. This step is not optional cleanup. If
+   the old manifest stays in the active volume, snapshot-only Redis
+   accepts new writes into `dump.rdb`, and the next upgrade sees the
+   stale manifest, skips conversion, and reopens the pre-rollback
+   append-only dataset instead of the newer snapshot, omitting or
+   replaying audit events and possibly restoring cleared
+   vault-unlock state.
+4. Only if no post-conversion writes need keeping may you instead move
+   `appendonlydir` aside (retiring it as in step 3) and rename
+   `dump.rdb.pre-aof-backup` back to `dump.rdb`; that snapshot is the
+   pre-conversion dataset, so this discards everything written after
+   conversion.
+5. Start the old configuration and verify the recovered key count and
+   session behavior before reopening traffic. These checks can detect
+   incomplete recovery but cannot recover missing state, and a health
+   response alone does not prove state was recovered. When you later
+   roll forward again, the current `dump.rdb` is converted afresh;
+   do not restore the retired append-only directory into the active
+   volume.
 
 ### What About Encryption Keys?
 
-The server only stores ciphertext. No encryption keys exist on the server to back up. If you need disaster recovery for encrypted data, the critical piece is the **user's Vault Key** -- which is the user's responsibility to retain.
+The server only stores ciphertext. No encryption keys exist on the server to back up. If you need disaster recovery for encrypted data, the critical piece is the **user's Vault Key**, which is the user's responsibility to retain.

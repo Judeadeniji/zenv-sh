@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   go-test:
     name: Go Tests
@@ -37,8 +40,6 @@ jobs:
           bun-version: latest
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: 11
 
       - uses: actions/setup-node@v4
         with:
@@ -75,8 +76,6 @@ jobs:
           bun-version: latest
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: 11
 
       - uses: actions/setup-node@v4
         with:
@@ -134,3 +133,115 @@ jobs:
         with:
           name: binaries-${{ matrix.goos }}-${{ matrix.goarch }}
           path: bin/
+
+  boot-smoke:
+    name: Production Boot Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write throwaway .env
+        run: |
+          cat > .env <<'ENVEOF'
+          APP_DOMAIN=app.zenv.localhost
+          AUTH_DOMAIN=auth.zenv.localhost
+          API_DOMAIN=api.zenv.localhost
+          ACME_EMAIL=
+          POSTGRES_USER=zenv
+          POSTGRES_PASSWORD=ci-smoke-postgres-password
+          POSTGRES_DB=zenv
+          REDIS_PASSWORD=ci-smoke-redis-password
+          BETTER_AUTH_SECRET=ci-smoke-better-auth-secret-at-least-32-chars
+          COOKIE_DOMAIN=zenv.localhost
+          LOG_LEVEL=info
+          ENVEOF
+
+      - name: Validate compose configuration
+        run: |
+          docker compose -p zenv-prod --profile local --profile app config -q
+          DATABASE_URL=postgres://zenv:ci@db.example.com:5432/zenv?sslmode=require \
+          REDIS_URL=rediss://:ci@redis.example.com:6379/0 \
+            docker compose -p zenv-prod --profile app config -q
+
+      - name: Build images and boot the bundled stack
+        run: |
+          trap 'echo "::error title=boot-smoke boot::up --wait failed (exit $?)"' ERR
+          docker compose -p zenv-prod --profile local --profile app up -d --build --wait --wait-timeout 600
+
+      - name: Smoke checks through Caddy
+        run: |
+          set -euxo pipefail
+          # Surface the failing command as a check annotation, readable
+          # via the check-run API without opening job logs.
+          trap 'echo "::error title=boot-smoke smoke::line $LINENO failed: $BASH_COMMAND"' ERR
+          resolve="--resolve app.zenv.localhost:443:127.0.0.1 --resolve auth.zenv.localhost:443:127.0.0.1 --resolve api.zenv.localhost:443:127.0.0.1"
+          curl -skf $resolve https://api.zenv.localhost/health
+          echo
+          curl -skf $resolve https://auth.zenv.localhost/api/health
+          echo
+          curl -skf $resolve https://app.zenv.localhost/ -o /dev/null
+          echo "dashboard reachable"
+          # Sign up through the real auth stack, then read the session back.
+          curl -skf $resolve -c /tmp/cookies.txt \
+            -H 'Content-Type: application/json' \
+            -H 'Origin: https://app.zenv.localhost' \
+            -d '{"name":"Smoke Test","email":"smoke@example.com","password":"smoke-test-password-123"}' \
+            https://auth.zenv.localhost/api/auth/sign-up/email \
+            -o /tmp/signup.json
+          echo "signup response (throwaway CI account):"
+          cat /tmp/signup.json; echo
+          echo "cookie jar names/domains:"
+          awk '!/^#/ && NF {print $1, $6}' /tmp/cookies.txt || true
+          # Assert the session actually round-trips: get-session can
+          # return HTTP 200 with null if signup set no usable cookie.
+          curl -skf $resolve -b /tmp/cookies.txt \
+            https://auth.zenv.localhost/api/auth/get-session \
+            -o /tmp/session.json
+          echo "get-session response:"
+          cat /tmp/session.json; echo
+          jq -e '.session.id | strings | select(length > 0)' /tmp/session.json >/dev/null
+          jq -e '.user.email == "smoke@example.com"' /tmp/session.json >/dev/null
+          echo "session round-trip ok"
+          # Migrations must all be recorded: count equals journal entries.
+          expected=$(python3 -c "import json; print(len(json.load(open('apps/identity/drizzle/meta/_journal.json'))['entries']))")
+          recorded=$(docker compose -p zenv-prod --profile local exec -T postgres \
+            psql -U zenv -d zenv -tAc \
+            "SELECT count(*) FROM drizzle.__drizzle_migrations")
+          echo "migrations recorded: $recorded (journal entries: $expected)"
+          test "$recorded" = "$expected"
+          # The granular permission enum values from 0009 must exist.
+          enum_ok=$(docker compose -p zenv-prod --profile local exec -T postgres \
+            psql -U zenv -d zenv -tAc \
+            "SELECT 'create' = ANY(enum_range(NULL::permission)::text[])")
+          echo "permission enum has 'create': $enum_ok"
+          test "$enum_ok" = "t"
+          # Re-running the migration job is a no-op success and records
+          # no additional migrations.
+          docker compose -p zenv-prod --profile app run --rm migrate
+          recorded_after=$(docker compose -p zenv-prod --profile local exec -T postgres \
+            psql -U zenv -d zenv -tAc \
+            "SELECT count(*) FROM drizzle.__drizzle_migrations")
+          test "$recorded_after" = "$expected"
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose -p zenv-prod --profile local --profile app ps -a
+          docker compose -p zenv-prod --profile local --profile app logs --tail=200
+          # Also emit ps summary and per-service log tails as check
+          # annotations so failures are diagnosable via the check-run
+          # API. Keep to 8 annotations, each truncated.
+          annotate() {
+            title="$1"; shift
+            body="$("$@" 2>&1 | tail -c 3000 | python3 -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","%0D").replace("\n","%0A"))')"
+            echo "::error title=$title::$body"
+          }
+          annotate "boot-smoke ps" docker compose -p zenv-prod --profile local --profile app ps -a --format '{{.Service}} {{.Status}}'
+          for svc in postgres redis migrate api auth web caddy; do
+            annotate "boot-smoke logs $svc" docker compose -p zenv-prod --profile local --profile app logs --tail=30 "$svc"
+          done
+
+      - name: Tear down
+        if: always()
+        run: docker compose -p zenv-prod --profile local --profile app down -v

@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, integer, timestamp, date, index } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, integer, timestamp, date, index, unique } from "drizzle-orm/pg-core";
 
 export const usageDaily = pgTable(
     "usage_daily",
@@ -19,5 +19,6 @@ export const usageDaily = pgTable(
     (table) => [
         index("idx_usage_daily_project_date").on(table.projectId, table.date),
         index("idx_usage_daily_env_date").on(table.env, table.date),
+        unique("usage_daily_project_id_env_date_key").on(table.projectId, table.env, table.date),
     ],
 );

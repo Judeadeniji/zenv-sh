@@ -1,4 +1,4 @@
-.PHONY: help init-env setup boot all build build-api build-cli auth-build test test-fast test-amnesia test-api test-cli lint dev-build dev-up dev-down dev-logs migrate migrate-down jet-gen swagger sdk-types dev-api dev-auth dev-app dev smoke clean
+.PHONY: help init-env setup boot all build build-api build-cli auth-build test test-fast test-amnesia test-api test-cli lint dev-build dev-up dev-start dev-down dev-logs migrate migrate-check jet-gen swagger sdk-types dev-api dev-auth dev-app dev smoke clean prod-up prod-up-external prod-down prod-reset prod-logs prod-ps prod-shell prod-check-bundled prod-check-external
 
 BIN := ./bin
 DATABASE_URL ?= postgres://zenv:zenv_dev@localhost:5434/zenv?sslmode=disable
@@ -122,32 +122,50 @@ lint:
 # Dev infrastructure (Docker)
 # ==========================================
 
-# Build images explicitly (use this after dependency changes)
-dev-build:
-	docker compose --profile local build
+# Dev and prod use separate Compose projects, so their containers and
+# volumes never collide: `make dev-down` (down -v) can only delete dev
+# volumes, never production state.
+DEV_COMPOSE := -p zenv-dev
 
-# Start containers – builds images if missing, otherwise uses cache
+# Local dev credentials for the bundled datastores. These match
+# api/.env.example and apps/identity/.env.example. They are scoped to
+# the dev targets only: a global export would be inherited by the prod
+# targets and, because shell environment beats the env file in Compose
+# interpolation, would silently override strong passwords in .env.
+dev-build dev-up dev-down dev-logs: export POSTGRES_PASSWORD ?= zenv_dev
+dev-build dev-up dev-down dev-logs: export REDIS_PASSWORD ?= zenv_dev
+
+# Build the application images explicitly (use after dependency changes)
+dev-build:
+	docker compose $(DEV_COMPOSE) --profile app build
+
+# Start bundled Postgres + Redis for host-run dev services
 dev-up:
-	docker compose --profile local up -d
+	docker compose $(DEV_COMPOSE) --profile local up -d
 
 # Alias for dev-up (fast start, builds only when necessary)
 dev-start: dev-up
 
+# Deletes dev volumes only (zenv-dev project), never production state.
 dev-down:
-	docker compose --profile local down -v
+	docker compose $(DEV_COMPOSE) --profile local down -v
 
 dev-logs:
-	docker compose --profile local logs -f --tail=200
+	docker compose $(DEV_COMPOSE) --profile local logs -f --tail=200
 
 # ==========================================
 # Migrations – run on host (requires pnpm)
 # ==========================================
 
+# Applies journal migrations via the same runner production uses.
+# Requires DATABASE_URL (defaults to the local dev database above).
 migrate:
-	pnpm -C apps/identity run db:migrate
+	DATABASE_URL="$(DATABASE_URL)" pnpm -C apps/identity run db:migrate
 
-migrate-down:
-	pnpm -C apps/identity exec drizzle-kit drop
+# Validates the migration journal/snapshot chain. There are no down
+# migrations; schema changes are forward-only.
+migrate-check:
+	pnpm -C apps/identity run db:check
 
 # ==========================================
 # Code Generation
@@ -171,8 +189,11 @@ sdk-types: swagger
 dev-api:
 	env $$(grep -v '^#' api/.env | xargs) portless api.zenv go run ./api/cmd/zenv-api
 
+# Pin the auth port: api/.env.example points AUTH_SERVER_URL at
+# localhost:3000, but Portless otherwise assigns a random 4000-4999
+# port and nothing listens on 3000. Port 3000 must stay free.
 dev-auth:
-	portless auth.zenv pnpm -C apps/identity run dev
+	PORTLESS_APP_PORT=3000 portless auth.zenv pnpm -C apps/identity run dev
 
 dev-app:
 	portless app.zenv pnpm -C apps/dashboard dev
@@ -194,28 +215,84 @@ clean:
 preview: build
 	$(BIN)/zenv-api &
 
-# --- Prod infrastructure (local testing) ---
-PROD_COMPOSE := -f docker-compose.yml
-PROD_ENV_FILE ?= .env.prod
+# --- Production stack (docker-compose.yml, see README-prod-local.md) ---
+# Bundled Postgres/Redis by default. For external datastores set
+# DATABASE_URL and REDIS_URL in the env file and use prod-up-external.
+# Separate Compose project from dev (zenv-dev): production volumes are
+# zenv-prod_*, so no dev command can delete them. Direct `docker compose`
+# use must pass `-p zenv-prod` to target the same stack.
+PROD_COMPOSE := -p zenv-prod -f docker-compose.yml
+PROD_ENV_FILE ?= .env
+PROD_ENV_ARG := $(if $(wildcard $(PROD_ENV_FILE)),--env-file $(PROD_ENV_FILE),)
 
-prod-up:
-	@if [ -f "$(PROD_ENV_FILE)" ]; then \
-		docker compose $(PROD_COMPOSE) --env-file $(PROD_ENV_FILE) up -d --remove-orphans; \
-	else \
-		echo "WARNING: $(PROD_ENV_FILE) not found, using current environment variables" >&2; \
-		docker compose $(PROD_COMPOSE) up -d --remove-orphans; \
-	fi
+# Fail closed before starting: required secrets must be set (shell
+# environment or $(PROD_ENV_FILE)), non-empty, and not the dev default.
+# Values are read the way Compose resolves them: shell wins over env
+# file, including an explicitly empty shell value, which must fail
+# here rather than fall through to the env file Compose would ignore.
+# Env-file parsing expects simple KEY=value lines (no quotes/exports),
+# matching .env.example.
+prod-check-bundled:
+	@for var in POSTGRES_PASSWORD REDIS_PASSWORD BETTER_AUTH_SECRET; do \
+		if val=$$(printenv $$var); then :; \
+		elif [ -f "$(PROD_ENV_FILE)" ]; then \
+			val=$$(sed -n "s/^$$var=//p" "$(PROD_ENV_FILE)" | tail -n 1); \
+		else val=""; fi; \
+		if [ -z "$$val" ]; then \
+			echo "error: $$var is not set in the shell or $(PROD_ENV_FILE); refusing to start production with an empty secret" >&2; exit 1; \
+		fi; \
+		if [ "$$val" = "zenv_dev" ]; then \
+			echo "error: $$var is the development default; set a strong secret in $(PROD_ENV_FILE)" >&2; exit 1; \
+		fi; \
+	done
 
+prod-check-external:
+	@for var in DATABASE_URL REDIS_URL BETTER_AUTH_SECRET; do \
+		if val=$$(printenv $$var); then :; \
+		elif [ -f "$(PROD_ENV_FILE)" ]; then \
+			val=$$(sed -n "s/^$$var=//p" "$(PROD_ENV_FILE)" | tail -n 1); \
+		else val=""; fi; \
+		if [ -z "$$val" ]; then \
+			echo "error: $$var is not set in the shell or $(PROD_ENV_FILE); prod-up-external requires external datastores" >&2; exit 1; \
+		fi; \
+		pw=""; \
+		case "$$var" in DATABASE_URL|REDIS_URL) \
+			case "$$val" in *://*) \
+				rest=$${val#*://}; authority=$${rest%%/*}; authority=$${authority%%\?*}; authority=$${authority%%#*}; \
+				case "$$authority" in *@*) \
+					userinfo=$${authority%@*}; \
+					case "$$userinfo" in *:*) pw=$${userinfo#*:} ;; esac ;; \
+				esac ;; \
+			esac ;; \
+		esac; \
+		pw=$$(printf '%s' "$$pw" | awk '{ s = $$0; out = ""; hex = "0123456789abcdef"; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (c == "%" && i + 2 <= length(s)) { h = tolower(substr(s, i + 1, 2)); hi = index(hex, substr(h, 1, 1)); lo = index(hex, substr(h, 2, 1)); if (hi && lo) { out = out sprintf("%c", (hi - 1) * 16 + (lo - 1)); i += 2; continue } } out = out c } print out }'); \
+		if [ "$$val" = "zenv_dev" ] || [ "$$pw" = "zenv_dev" ]; then \
+			echo "error: $$var uses the development default password; set a strong value in $(PROD_ENV_FILE)" >&2; exit 1; \
+		fi; \
+	done
+
+prod-up: prod-check-bundled
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app up -d --build --remove-orphans
+
+prod-up-external: prod-check-external
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile app up -d --build --remove-orphans
+
+# Stops the stack. Volumes (database, Redis, certificates) are kept.
 prod-down:
-	docker compose $(PROD_COMPOSE) down -v
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app down
 
-prod-recreate: prod-down prod-up
+# Destroys the stack AND its volumes, including the vault database.
+# Never chain this into routine commands.
+prod-reset:
+	@echo "This deletes the Postgres, Redis, and Caddy volumes." >&2
+	@read -p "Type 'destroy' to continue: " confirm; [ "$$confirm" = "destroy" ]
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app down -v
 
 prod-logs:
-	docker compose $(PROD_COMPOSE) --env-file $(PROD_ENV_FILE) logs -f --tail=200
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app logs -f --tail=200
 
 prod-ps:
-	docker compose $(PROD_COMPOSE) ps
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app ps
 
 prod-shell:
-	docker compose $(PROD_COMPOSE) exec api sh
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile app exec api sh

@@ -1,14 +1,17 @@
-FROM golang:1.26-alpine AS builder
+FROM golang:1.26.1-alpine AS builder
 
 RUN apk add --no-cache git
 
 WORKDIR /build
 
-# Copy go.work and all module files for dependency caching.
-COPY go.work go.work.sum ./
+# Copy the workspace definition and every module file it references, for
+# dependency caching. go.work.sum is gitignored and absent from a fresh
+# clone, so it must not be copied; it is regenerated during the build.
+COPY go.work ./
 COPY amnesia/go.mod amnesia/go.sum ./amnesia/
 COPY api/go.mod api/go.sum ./api/
 COPY cli/go.mod cli/go.sum ./cli/
+COPY sdk-go/go.mod sdk-go/go.sum ./sdk-go/
 
 RUN cd api && go mod download
 
@@ -22,10 +25,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /zenv-api ./api/cmd/ze
 
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata wget
 
 WORKDIR /
-COPY apps/identity/drizzle /apps/identity/drizzle
 COPY --from=builder /zenv-api /usr/local/bin/zenv-api
 
 EXPOSE 8080

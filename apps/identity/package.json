@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file=.env src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --minify=true --outfile=dist/index.js --packages=external --sourcemap",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --minify=true --outfile=dist/index.js --packages=external --sourcemap && esbuild src/migrate.ts --bundle --platform=node --target=node22 --format=esm --minify=true --outfile=dist/migrate.js --packages=external --sourcemap",
     "typecheck": "tsc --noEmit",
     "start": "node --env-file=.env dist/index.js",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "tsx src/migrate.ts",
+    "db:check": "drizzle-kit check"
   },
   "dependencies": {
     "@better-auth/redis-storage": "^1.6.11",
