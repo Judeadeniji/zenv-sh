@@ -559,3 +559,88 @@ func TestTokenAuthz_WriteOnlyTokenMetadataPatchNoCiphertext(t *testing.T) {
 		t.Error("read_write token did not receive full secret response")
 	}
 }
+
+// Write-only tokens must not obtain stored ciphertext/nonce through the
+// create or update responses either: both handlers refetch the item after
+// writing, so an unfiltered response could disclose another caller's
+// ciphertext (CodeRabbit follow-up on PR #16). The writes themselves still
+// apply; read_write tokens get the full response.
+func TestTokenAuthz_WriteOnlyTokenCreateUpdateNoCiphertext(t *testing.T) {
+	_, ownerID := unlockedSession(t, ts)
+	_, projectID := test_util.CreateProject(t, ts.DB, uuid.MustParse(ownerID))
+	owner := uuid.MustParse(ownerID)
+
+	type secretResp struct {
+		Ciphertext string `json:"ciphertext"`
+		Nonce      string `json:"nonce"`
+		Version    int    `json:"version"`
+	}
+	create := func(token string) secretResp {
+		t.Helper()
+		resp := doReq(t, "POST", ts.URL+"/v1/sdk/secrets", jsonBody{
+			"project_id":  projectID.String(),
+			"environment": "development",
+			"name_hash":   base64.StdEncoding.EncodeToString(amnesia.GenerateKey()),
+			"ciphertext":  base64.StdEncoding.EncodeToString(amnesia.GenerateKey()),
+			"nonce":       base64.StdEncoding.EncodeToString(amnesia.GenerateNonce()),
+		}, token)
+		assertStatus(t, resp, http.StatusCreated)
+		var result secretResp
+		decodeJSON(t, resp, &result)
+		return result
+	}
+
+	for _, perm := range []string{"create", "write"} {
+		_, writeToken := insertServiceToken(t, projectID, "development", perm, owner, nil)
+		if result := create(writeToken); result.Ciphertext != "" || result.Nonce != "" {
+			t.Errorf("%s token received ciphertext/nonce via create response", perm)
+		}
+	}
+
+	_, rwToken := insertServiceToken(t, projectID, "development", "read_write", owner, nil)
+	if result := create(rwToken); result.Ciphertext == "" || result.Nonce == "" {
+		t.Error("read_write token did not receive full secret response on create")
+	}
+
+	// Update: seed a secret with read_write, then update as write-only.
+	nameHash := base64.StdEncoding.EncodeToString(amnesia.GenerateKey())
+	resp := doReq(t, "POST", ts.URL+"/v1/sdk/secrets", jsonBody{
+		"project_id":  projectID.String(),
+		"environment": "development",
+		"name_hash":   nameHash,
+		"ciphertext":  base64.StdEncoding.EncodeToString(amnesia.GenerateKey()),
+		"nonce":       base64.StdEncoding.EncodeToString(amnesia.GenerateNonce()),
+	}, rwToken)
+	assertStatus(t, resp, http.StatusCreated)
+	resp.Body.Close()
+
+	updateURL := fmt.Sprintf("%s/v1/sdk/secrets/%s?project_id=%s&environment=development",
+		ts.URL, nameHashToURL(t, nameHash), projectID)
+	newCiphertext := base64.StdEncoding.EncodeToString(amnesia.GenerateKey())
+	newNonce := base64.StdEncoding.EncodeToString(amnesia.GenerateNonce())
+
+	for _, perm := range []string{"update", "write"} {
+		_, writeToken := insertServiceToken(t, projectID, "development", perm, owner, nil)
+		resp := doReq(t, "PUT", updateURL, jsonBody{
+			"ciphertext": newCiphertext,
+			"nonce":      newNonce,
+		}, writeToken)
+		assertStatus(t, resp, http.StatusOK)
+		var result secretResp
+		decodeJSON(t, resp, &result)
+		if result.Ciphertext != "" || result.Nonce != "" {
+			t.Errorf("%s token received ciphertext/nonce via update response", perm)
+		}
+	}
+
+	resp = doReq(t, "PUT", updateURL, jsonBody{
+		"ciphertext": newCiphertext,
+		"nonce":      newNonce,
+	}, rwToken)
+	assertStatus(t, resp, http.StatusOK)
+	var result secretResp
+	decodeJSON(t, resp, &result)
+	if result.Ciphertext != newCiphertext || result.Nonce != newNonce {
+		t.Error("read_write token did not receive full secret response on update")
+	}
+}

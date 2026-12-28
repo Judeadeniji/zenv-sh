@@ -172,7 +172,7 @@ func (h *SecretsHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, toSecretResponse(created))
+	writeJSON(w, http.StatusCreated, secretResponseForCaller(r, created))
 }
 
 // --- Get single secret by name_hash ---
@@ -476,7 +476,7 @@ func (h *SecretsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, toSecretResponse(item))
+	writeJSON(w, http.StatusOK, secretResponseForCaller(r, item))
 }
 
 // --- Delete ---
@@ -1042,7 +1042,8 @@ func decodeNameHash(s string) ([]byte, error) {
 
 // secretResponseForCaller is toSecretResponse with ciphertext and nonce
 // stripped for service tokens without read permission. Write operations
-// that return the stored item (metadata PATCH, rollback) must not become
+// that return the stored item (create, update, metadata PATCH,
+// rollback) must not become
 // a read path for write-only tokens. Session callers and read/read_write
 // tokens get the full response.
 func secretResponseForCaller(r *http.Request, item model.VaultItems) SecretResponse {
