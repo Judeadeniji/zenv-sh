@@ -71,6 +71,13 @@
       "when": 1798450904883,
       "tag": "0009_granular_token_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798468665925,
+      "tag": "0010_audit_logs_public_schema",
+      "breakpoints": true
     }
   ]
 }

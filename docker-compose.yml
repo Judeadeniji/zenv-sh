@@ -232,6 +232,10 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable}
     command: ["node", "dist/migrate.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
     networks:
       - internal
 
@@ -251,6 +255,16 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      # Bundled datastores only: required: false keeps the external
+      # (app-only) profile working. The dependency also orders
+      # shutdown: compose stops api before postgres/redis, so the
+      # audit writer can flush its batch while both are still up.
+      postgres:
+        condition: service_healthy
+        required: false
+      redis:
+        condition: service_healthy
+        required: false
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health"]
       interval: 10s
@@ -286,6 +300,12 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+        required: false
+      redis:
+        condition: service_healthy
+        required: false
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
       interval: 10s

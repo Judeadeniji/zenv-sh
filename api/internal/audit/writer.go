@@ -1,10 +1,11 @@
 // Package audit provides a non-blocking audit log writer.
 //
 // Architecture (from master plan Section 8.9):
-//   API handler completes → LPUSH audit:queue (microseconds, fire-and-forget)
-//   → API returns response immediately
-//   → In-process worker: BRPOP audit:queue, batches up to 100 events or 5 seconds
-//   → Single bulk INSERT into Postgres audit_logs
+//
+//	API handler completes → LPUSH audit:queue (microseconds, fire-and-forget)
+//	→ API returns response immediately
+//	→ In-process worker: BRPOP audit:queue, batches up to 100 events or 5 seconds
+//	→ Single bulk INSERT into Postgres audit_logs
 //
 // At 1000 events/second, Postgres sees at most 12 bulk inserts per minute.
 package audit
@@ -35,11 +36,11 @@ type Event struct {
 	ProjectID  *uuid.UUID      `json:"project_id,omitempty"`
 	UserID     *uuid.UUID      `json:"user_id,omitempty"`
 	TokenID    *uuid.UUID      `json:"token_id,omitempty"`
-	Action     string          `json:"action"`      // e.g. "secret.read", "secret.write", "token.create"
+	Action     string          `json:"action"` // e.g. "secret.read", "secret.write", "token.create"
 	SecretHash []byte          `json:"secret_hash,omitempty"`
 	IP         string          `json:"ip,omitempty"`
 	UserAgent  string          `json:"user_agent,omitempty"`
-	Result     string          `json:"result"`      // "success", "denied", "error"
+	Result     string          `json:"result"` // "success", "denied", "error"
 	Metadata   json.RawMessage `json:"metadata,omitempty"`
 }
 
@@ -58,7 +59,9 @@ func New(db *sql.DB, rdb *redis.Client) *Writer {
 }
 
 // Emit queues an audit event. Non-blocking — returns immediately.
-// If Redis is down, the event is silently dropped (logged at debug level).
+// If Redis is down, the event is dropped and the loss is logged at
+// error level: a completed operation without its audit record must
+// be visible to operators, not hidden at debug level.
 func (w *Writer) Emit(ctx context.Context, event Event) {
 	data, err := json.Marshal(event)
 	if err != nil {
@@ -67,7 +70,7 @@ func (w *Writer) Emit(ctx context.Context, event Event) {
 	}
 
 	if err := w.rdb.LPush(ctx, queueKey, data).Err(); err != nil {
-		slog.Debug("audit: lpush", "error", err)
+		slog.Error("audit: event dropped, redis enqueue failed", "error", err)
 	}
 }
 
@@ -175,7 +178,7 @@ func (w *Writer) flush(events []Event) {
 	// INSERT INTO audit_logs (project_id, user_id, token_id, action, secret_hash, ip, user_agent, result, metadata)
 	// VALUES ($1, $2, ...), ($N, ...);
 	var b strings.Builder
-	b.WriteString("INSERT INTO audit_logs (project_id, user_id, token_id, action, secret_hash, ip, user_agent, result, metadata, created_at) VALUES ")
+	b.WriteString("INSERT INTO public.audit_logs (project_id, user_id, token_id, action, secret_hash, ip, user_agent, result, metadata, created_at) VALUES ")
 
 	args := make([]any, 0, len(events)*10)
 	for i, e := range events {

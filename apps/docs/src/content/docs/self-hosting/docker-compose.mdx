@@ -144,11 +144,25 @@ Omit these to disable the respective OAuth provider.
 
 ## Updating
 
-Bundled Postgres and Redis:
+Bundled Postgres and Redis: quiesce traffic first. Do not replace
+Redis while the API is still serving: during a snapshot-to-AOF
+conversion the converting instance listens only on its own loopback,
+so an already-running API can complete operations whose audit events
+then fail to enqueue and are lost. Stop the writers, let in-flight
+work finish, upgrade, verify, then reopen traffic:
 
 ```bash
+# 1. Stop traffic and writers; datastores stay up so the audit
+#    worker can flush its in-memory batch to Postgres.
+docker compose -p zenv-prod --profile local --profile app stop caddy web api auth
+# 2. Upgrade (migrations and any Redis conversion run here).
 git pull origin main
 docker compose -p zenv-prod --profile local --profile app up -d --build
+# 3. Verify before reopening traffic: all services healthy, and the
+#    API and auth health endpoints answer through Caddy. A healthy
+#    Redis alone does not prove audit delivery; check the API logs
+#    for "audit: event dropped" errors from the upgrade window.
+docker compose -p zenv-prod --profile local --profile app ps
 ```
 
 External (managed) Postgres and Redis, app profile only. Do not enable
@@ -222,14 +236,29 @@ To roll back deliberately:
    `BGSAVE` and wait for it to complete. Use the resulting `dump.rdb`
    as the rollback snapshot. Never point the old configuration at a
    volume whose only current state is in `appendonlydir`.
-3. Only if no post-conversion writes need keeping may you instead move
-   `appendonlydir` aside and rename `dump.rdb.pre-aof-backup` back to
-   `dump.rdb`; that snapshot is the pre-conversion dataset, so this
-   discards everything written after conversion.
-4. Start the old configuration and verify the recovered key count and
+3. Retire the previous append-only file from the active volume: move
+   `appendonlydir` out of the volume (or rename it to
+   `appendonlydir.retired-<date>` inside the volume) before starting
+   the old configuration, and keep the retired copy until a later
+   roll-forward is verified. This step is not optional cleanup. If
+   the old manifest stays in the active volume, snapshot-only Redis
+   accepts new writes into `dump.rdb`, and the next upgrade sees the
+   stale manifest, skips conversion, and reopens the pre-rollback
+   append-only dataset instead of the newer snapshot, omitting or
+   replaying audit events and possibly restoring cleared
+   vault-unlock state.
+4. Only if no post-conversion writes need keeping may you instead move
+   `appendonlydir` aside (retiring it as in step 3) and rename
+   `dump.rdb.pre-aof-backup` back to `dump.rdb`; that snapshot is the
+   pre-conversion dataset, so this discards everything written after
+   conversion.
+5. Start the old configuration and verify the recovered key count and
    session behavior before reopening traffic. These checks can detect
    incomplete recovery but cannot recover missing state, and a health
-   response alone does not prove state was recovered.
+   response alone does not prove state was recovered. When you later
+   roll forward again, the current `dump.rdb` is converted afresh;
+   do not restore the retired append-only directory into the active
+   volume.
 
 ### What About Encryption Keys?
 
