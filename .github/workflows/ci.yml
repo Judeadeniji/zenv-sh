@@ -37,8 +37,6 @@ jobs:
           bun-version: latest
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: 11
 
       - uses: actions/setup-node@v4
         with:
@@ -75,8 +73,6 @@ jobs:
           bun-version: latest
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: 11
 
       - uses: actions/setup-node@v4
         with:
@@ -200,7 +196,9 @@ jobs:
 
       - name: Dump logs on failure
         if: failure()
-        run: docker compose --profile local --profile app logs --tail=200
+        run: |
+          docker compose --profile local --profile app ps -a
+          docker compose --profile local --profile app logs --tail=200
 
       - name: Tear down
         if: always()
