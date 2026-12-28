@@ -191,7 +191,9 @@ services:
       APP_DOMAIN: ${APP_DOMAIN:-app.zenv.localhost}
       AUTH_DOMAIN: ${AUTH_DOMAIN:-auth.zenv.localhost}
       API_DOMAIN: ${API_DOMAIN:-api.zenv.localhost}
-      ACME_EMAIL: ${ACME_EMAIL:-}
+      # Caddy's {$ACME_EMAIL:default} only applies when the variable is
+      # absent, not empty, so default here where empty also counts.
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
     depends_on:
       api:
         condition: service_healthy
