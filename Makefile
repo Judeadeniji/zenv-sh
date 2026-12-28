@@ -1,4 +1,4 @@
-.PHONY: help init-env setup boot all build build-api build-cli auth-build test test-fast test-amnesia test-api test-cli lint dev-build dev-up dev-down dev-logs migrate migrate-down jet-gen swagger sdk-types dev-api dev-auth dev-app dev smoke clean
+.PHONY: help init-env setup boot all build build-api build-cli auth-build test test-fast test-amnesia test-api test-cli lint dev-build dev-up dev-down dev-logs migrate migrate-check jet-gen swagger sdk-types dev-api dev-auth dev-app dev smoke clean
 
 BIN := ./bin
 DATABASE_URL ?= postgres://zenv:zenv_dev@localhost:5434/zenv?sslmode=disable
@@ -122,11 +122,17 @@ lint:
 # Dev infrastructure (Docker)
 # ==========================================
 
-# Build images explicitly (use this after dependency changes)
-dev-build:
-	docker compose --profile local build
+# Local dev credentials for the bundled datastores. These match
+# api/.env.example and apps/identity/.env.example. Dev only: the
+# production stack reads real secrets from .env.
+export POSTGRES_PASSWORD ?= zenv_dev
+export REDIS_PASSWORD ?= zenv_dev
 
-# Start containers – builds images if missing, otherwise uses cache
+# Build the application images explicitly (use after dependency changes)
+dev-build:
+	docker compose --profile app build
+
+# Start bundled Postgres + Redis for host-run dev services
 dev-up:
 	docker compose --profile local up -d
 
@@ -143,11 +149,15 @@ dev-logs:
 # Migrations – run on host (requires pnpm)
 # ==========================================
 
+# Applies journal migrations via the same runner production uses.
+# Requires DATABASE_URL (defaults to the local dev database above).
 migrate:
-	pnpm -C apps/identity run db:migrate
+	DATABASE_URL="$(DATABASE_URL)" pnpm -C apps/identity run db:migrate
 
-migrate-down:
-	pnpm -C apps/identity exec drizzle-kit drop
+# Validates the migration journal/snapshot chain. There are no down
+# migrations; schema changes are forward-only.
+migrate-check:
+	pnpm -C apps/identity run db:check
 
 # ==========================================
 # Code Generation
@@ -194,28 +204,35 @@ clean:
 preview: build
 	$(BIN)/zenv-api &
 
-# --- Prod infrastructure (local testing) ---
+# --- Production stack (docker-compose.yml, see README-prod-local.md) ---
+# Bundled Postgres/Redis by default. For external datastores set
+# DATABASE_URL and REDIS_URL in the env file and use prod-up-external.
 PROD_COMPOSE := -f docker-compose.yml
-PROD_ENV_FILE ?= .env.prod
+PROD_ENV_FILE ?= .env
+PROD_ENV_ARG := $(if $(wildcard $(PROD_ENV_FILE)),--env-file $(PROD_ENV_FILE),)
 
 prod-up:
-	@if [ -f "$(PROD_ENV_FILE)" ]; then \
-		docker compose $(PROD_COMPOSE) --env-file $(PROD_ENV_FILE) up -d --remove-orphans; \
-	else \
-		echo "WARNING: $(PROD_ENV_FILE) not found, using current environment variables" >&2; \
-		docker compose $(PROD_COMPOSE) up -d --remove-orphans; \
-	fi
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app up -d --build --remove-orphans
 
+prod-up-external:
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile app up -d --build --remove-orphans
+
+# Stops the stack. Volumes (database, Redis, certificates) are kept.
 prod-down:
-	docker compose $(PROD_COMPOSE) down -v
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app down
 
-prod-recreate: prod-down prod-up
+# Destroys the stack AND its volumes, including the vault database.
+# Never chain this into routine commands.
+prod-reset:
+	@echo "This deletes the Postgres, Redis, and Caddy volumes." >&2
+	@read -p "Type 'destroy' to continue: " confirm; [ "$$confirm" = "destroy" ]
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app down -v
 
 prod-logs:
-	docker compose $(PROD_COMPOSE) --env-file $(PROD_ENV_FILE) logs -f --tail=200
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app logs -f --tail=200
 
 prod-ps:
-	docker compose $(PROD_COMPOSE) ps
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app ps
 
 prod-shell:
-	docker compose $(PROD_COMPOSE) exec api sh
+	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile app exec api sh

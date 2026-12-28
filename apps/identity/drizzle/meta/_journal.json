@@ -64,6 +64,13 @@
       "when": 1780100000005,
       "tag": "0008_backfill_onboarding_states",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798450904883,
+      "tag": "0009_granular_token_permissions",
+      "breakpoints": true
     }
   ]
 }

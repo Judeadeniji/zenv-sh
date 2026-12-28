@@ -4,3 +4,5 @@ export * from "./relations.js";
 export * from "./vault.js";
 export * from "./orgkeypair.js";
 export * from "./metering.js";
+export * from "./onboarding.js";
+export * from "./audit.js";

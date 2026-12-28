@@ -1,6 +1,19 @@
+# zEnv production stack: one supported deployment path.
+#
+# Bundled Postgres/Redis (single host):
+#   docker compose --profile local --profile app up -d --build
+#
+# External Postgres/Redis (managed services):
+#   Set DATABASE_URL and REDIS_URL in .env, then:
+#   docker compose --profile app up -d --build
+#
+# Migrations run once in the `migrate` service; api and auth wait for it
+# to complete successfully before starting.
+
 services:
   # ==========================================================================
-  # Infrastructure – only started with --profile local
+  # Infrastructure: bundled datastores, only with --profile local.
+  # Ports bind to loopback only; nothing here is internet-facing.
   # ==========================================================================
 
   postgres:
@@ -9,18 +22,22 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-zenv}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Missing POSTGRES_PASSWORD}
+      # Empty password makes the postgres image refuse to start, so a
+      # copied-but-unedited .env fails closed instead of running with a
+      # guessable credential.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-zenv}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zenv}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zenv} -d ${POSTGRES_DB:-zenv}"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
+      start_period: 10s
     stop_grace_period: 30s
     ports:
-      - "5434:5432"      # map host port 5434 → container port 5432
+      - "127.0.0.1:5434:5432"
     networks:
       - internal
 
@@ -28,22 +45,51 @@ services:
     profiles: ["local"]
     image: redis:7-alpine
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    # Refuse to start without a password: Redis holds sessions,
+    # rate-limit state, vault-unlock state, and the audit queue.
+    command:
+      - sh
+      - -c
+      - |
+        if [ -z "$$REDIS_PASSWORD" ]; then
+          echo "REDIS_PASSWORD is required for the bundled Redis" >&2
+          exit 1
+        fi
+        exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes
     volumes:
       - redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
+      start_period: 5s
     stop_grace_period: 30s
     ports:
-      - "6379:6379"      # map host port 6379 → container port 6379
+      - "127.0.0.1:6379:6379"
     networks:
       - internal
 
-  # --------------------------------------------------------------------------
-  # Application services – started only with --profile app (or explicitly)
-  # --------------------------------------------------------------------------
+  # ==========================================================================
+  # Application services: --profile app
+  # ==========================================================================
+
+  # One-shot migration job. Runs the journal migrations under an
+  # advisory lock, then exits. api/auth wait for successful completion.
+  migrate:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+      target: auth
+    restart: "no"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable}
+    command: ["node", "dist/migrate.js"]
+    networks:
+      - internal
 
   api:
     profiles: ["app"]
@@ -52,20 +98,21 @@ services:
       dockerfile: api/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
-      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:-}@redis:6379/0}
+      # Internal address of the auth server; no need to hairpin via Caddy.
+      AUTH_SERVER_URL: ${AUTH_SERVER_URL:-http://auth:3000/api/auth}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://${APP_DOMAIN:-app.zenv.localhost}}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/health"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 15s
     stop_grace_period: 30s
     networks:
       - internal
@@ -78,11 +125,14 @@ services:
       target: auth
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}
-      APP_URL: ${APP_URL:?set APP_URL}
-      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-zenv}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-zenv}?sslmode=disable}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:-}@redis:6379/0}
+      NODE_ENV: production
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET (at least 32 characters)}
+      # Origin only, no /api/auth suffix: Better Auth appends the path.
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://${AUTH_DOMAIN:-auth.zenv.localhost}}
+      APP_URL: ${APP_URL:-https://${APP_DOMAIN:-app.zenv.localhost}}
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-https://${APP_DOMAIN:-app.zenv.localhost}}
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       PORT: 3000
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
@@ -90,13 +140,14 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/health"]
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/api/health"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 15s
     stop_grace_period: 30s
     networks:
       - internal
@@ -108,16 +159,18 @@ services:
       dockerfile: Dockerfile.node
       target: web
       args:
-        VITE_AUTH_URL: ${VITE_AUTH_URL:-https://${AUTH_DOMAIN}}
-        VITE_API_URL: ${VITE_API_URL:-https://${API_DOMAIN}/v1}
+        VITE_AUTH_URL: ${VITE_AUTH_URL:-https://${AUTH_DOMAIN:-auth.zenv.localhost}}
+        VITE_API_URL: ${VITE_API_URL:-https://${API_DOMAIN:-api.zenv.localhost}/v1}
     restart: unless-stopped
     environment:
+      NODE_ENV: production
       PORT: 3000
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 20s
     stop_grace_period: 30s
     networks:
       - internal
@@ -135,14 +188,17 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     environment:
-      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
-      AUTH_DOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN}
-      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
+      APP_DOMAIN: ${APP_DOMAIN:-app.zenv.localhost}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:-auth.zenv.localhost}
+      API_DOMAIN: ${API_DOMAIN:-api.zenv.localhost}
       ACME_EMAIL: ${ACME_EMAIL:-}
     depends_on:
-      - api
-      - auth
-      - web
+      api:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+      web:
+        condition: service_healthy
     stop_grace_period: 30s
     networks:
       - internal

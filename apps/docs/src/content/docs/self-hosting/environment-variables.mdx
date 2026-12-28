@@ -10,6 +10,7 @@ The API server is configured entirely through environment variables. No config f
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `DATABASE_URL` | Yes | — | Postgres connection string. Example: `postgres://user:pass@localhost:5432/zenv?sslmode=disable` |
+| `AUTH_SERVER_URL` | Yes | — | Better Auth base URL including path, e.g. `https://auth.yourdomain.com/api/auth`. In the compose stack this defaults to the internal `http://auth:3000/api/auth` |
 | `REDIS_URL` | No | `redis://localhost:6379/0` | Redis connection string for caching |
 | `PORT` | No | `8080` | HTTP port the API listens on |
 | `CORS_ORIGINS` | No | — | Comma-separated allowed CORS origins. Also the CSRF allowlist for cookie-session routes, so the dashboard origin must be listed for writes to work in the subdomain topology. Example: `https://app.zenv.sh,https://dashboard.zenv.sh` |
@@ -31,21 +32,22 @@ These are used by the CLI and SDK, not the server:
 When self-hosting with Docker Compose, set these in your `.env` file:
 
 ```bash
-# Database
-DATABASE_URL=postgres://zenv:your_db_password@postgres:5432/zenv?sslmode=disable
-POSTGRES_USER=zenv
-POSTGRES_PASSWORD=your_db_password
-POSTGRES_DB=zenv
+# Domains
+APP_DOMAIN=app.yourdomain.com
+AUTH_DOMAIN=auth.yourdomain.com
+API_DOMAIN=api.yourdomain.com
 
-# Redis
-REDIS_URL=redis://redis:6379/0
+# Bundled datastores (local profile)
+POSTGRES_PASSWORD=<strong-password>
+REDIS_PASSWORD=<strong-password>
 
-# API
-PORT=8080
-CORS_ORIGINS=https://your-domain.com
+# Or external datastores instead:
+# DATABASE_URL=postgres://user:pass@host:5432/zenv?sslmode=require
+# REDIS_URL=rediss://:pass@host:6379/0
 
-# Optional
-VERBOSE=false
+# Auth
+BETTER_AUTH_SECRET=<at-least-32-chars>
+COOKIE_DOMAIN=yourdomain.com
 ```
 
-The `postgres` and `redis` hostnames resolve to the Docker Compose service names.
+With the bundled datastores, `DATABASE_URL` and `REDIS_URL` are constructed for you from the `POSTGRES_*` and `REDIS_PASSWORD` values. Setting them explicitly switches to external datastores; start only the `app` profile in that case. See the Docker Compose guide for the full reference.

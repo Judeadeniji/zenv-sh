@@ -1,14 +1,23 @@
 ---
 title: Docker Compose
-description: Self-host the entire zEnv stack with Docker Compose -- API server, auth server, Postgres, and Redis.
+description: Self-host the entire zEnv stack with Docker Compose: dashboard, API server, auth server, Postgres, Redis, and Caddy.
 ---
 
 import Steps from '@components/Steps.astro';
+
+There is one supported deployment path: the `docker-compose.yml` at the
+repository root. The `app` profile runs the application services
+(dashboard, API, auth, Caddy, and a one-shot migration job); the `local`
+profile adds bundled Postgres and Redis for single-host deployments.
+For managed datastores, set `DATABASE_URL` and `REDIS_URL` and start
+only the `app` profile.
 
 ## Prerequisites
 
 - Docker Engine 20.10+
 - Docker Compose v2
+- Three DNS records (app, auth, api subdomains) pointing at your host,
+  for production TLS via Let's Encrypt
 
 ## Setup
 
@@ -23,111 +32,117 @@ import Steps from '@components/Steps.astro';
 
 2. **Configure environment**
 
-   Copy the example config and fill in your values:
-
    ```bash
    cp .env.example .env
    ```
 
-   At minimum, set these three secrets:
+   Set your domains and fill in the three secrets. Empty secrets fail
+   closed: Postgres and Redis refuse to start, and the auth server
+   rejects a `BETTER_AUTH_SECRET` shorter than 32 characters. Generate
+   values with `openssl rand -hex 32`.
 
-   ```bash
-   POSTGRES_PASSWORD=<generate-a-strong-password>
-   REDIS_PASSWORD=<generate-a-strong-password>
-   BETTER_AUTH_SECRET=<random-string-at-least-32-chars>
-   ```
+   For a local production-like stack on `*.zenv.localhost` domains, use
+   `.env.prod.example` instead.
 
 3. **Start the stack**
 
-   ```bash
-   docker compose -f docker-compose.prod.yml up -d
-   ```
-
-   This starts four services:
-   - **postgres** -- PostgreSQL 17 (Alpine)
-   - **redis** -- Redis 7 (Alpine)
-   - **api** -- zEnv API server on port 8080
-   - **auth** -- Auth server on port 3000
-
-4. **Run database migrations**
+   Bundled Postgres and Redis:
 
    ```bash
-   export DATABASE_URL="postgres://zenv:${POSTGRES_PASSWORD}@localhost:5432/zenv?sslmode=disable"
-   make migrate
+   docker compose --profile local --profile app up -d --build
    ```
 
-5. **Verify**
-
-   Check that the API server is running:
+   External (managed) Postgres and Redis, with `DATABASE_URL` and
+   `REDIS_URL` set in `.env`:
 
    ```bash
-   curl http://localhost:8080/health
+   docker compose --profile app up -d --build
    ```
+
+   This starts:
+   - **postgres** / **redis**: bundled datastores (local profile only),
+     bound to loopback ports 5434/6379 for local debugging
+   - **migrate**: one-shot job that applies database migrations under
+     an advisory lock, then exits
+   - **api**: zEnv API server
+   - **auth**: auth server
+   - **web**: dashboard
+   - **caddy**: reverse proxy terminating TLS for the three domains
+
+   The API and auth server wait for `migrate` to complete successfully,
+   so there is no manual migration step.
+
+4. **Verify**
+
+   ```bash
+   curl https://api.yourdomain.com/health
+   curl https://auth.yourdomain.com/api/health
+   ```
+
+   Then open `https://app.yourdomain.com`.
 
 </Steps>
 
 ## Environment Variables Reference
 
-### Postgres
+### Domains
 
 | Variable | Default | Description |
 |---|---|---|
-| `POSTGRES_USER` | `zenv` | Database user |
-| `POSTGRES_PASSWORD` | (required) | Database password |
-| `POSTGRES_DB` | `zenv` | Database name |
+| `APP_DOMAIN` | `app.zenv.localhost` | Dashboard domain |
+| `AUTH_DOMAIN` | `auth.zenv.localhost` | Auth server domain |
+| `API_DOMAIN` | `api.zenv.localhost` | API domain |
+| `ACME_EMAIL` | (empty) | Let's Encrypt account email; leave empty for local domains |
 
-### Redis
+`BETTER_AUTH_URL`, `APP_URL`, `TRUSTED_ORIGINS`, and `CORS_ORIGINS`
+default to the corresponding `https://` domain origins and rarely need
+overriding. `BETTER_AUTH_URL` is an origin only, with no `/api/auth`
+suffix.
+
+### Datastores
 
 | Variable | Default | Description |
 |---|---|---|
-| `REDIS_PASSWORD` | (required) | Redis authentication password |
-
-### API Server
-
-| Variable | Default | Description |
-|---|---|---|
-| `API_PORT` | `8080` | Host port for the API |
-| `CORS_ORIGINS` | (empty) | Comma-separated allowed origins (CORS and CSRF allowlist; include the dashboard origin) |
-| `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
-
-The API server automatically connects to Postgres and Redis using the Docker Compose internal DNS names (`postgres:5432`, `redis:6379`).
+| `POSTGRES_USER` | `zenv` | Bundled Postgres user |
+| `POSTGRES_PASSWORD` | (required, local profile) | Bundled Postgres password |
+| `POSTGRES_DB` | `zenv` | Bundled Postgres database |
+| `REDIS_PASSWORD` | (required, local profile) | Bundled Redis password |
+| `DATABASE_URL` | (constructed) | External Postgres URL; setting it switches off the bundled database construction |
+| `REDIS_URL` | (constructed) | External Redis URL; use `rediss://` for managed TLS Redis |
 
 ### Auth Server
 
 | Variable | Default | Description |
 |---|---|---|
-| `AUTH_PORT` | `3000` | Host port for the auth server |
 | `BETTER_AUTH_SECRET` | (required) | Secret for session signing (min 32 chars) |
-| `BETTER_AUTH_URL` | `http://localhost:3000` | Public URL of the auth server |
-| `TRUSTED_ORIGINS` | (empty) | Comma-separated trusted origins for CORS |
-| `COOKIE_DOMAIN` | (empty) | Domain for session cookies |
+| `COOKIE_DOMAIN` | (empty) | Parent domain for cross-subdomain session cookies, e.g. `yourdomain.com` |
+
+### API Server
+
+| Variable | Default | Description |
+|---|---|---|
+| `CORS_ORIGINS` | `https://$APP_DOMAIN` | Allowed origins; also the CSRF allowlist, so include the dashboard origin |
+| `LOG_LEVEL` | `info` | Log level |
 
 ### OAuth Providers (Optional)
 
 | Variable | Description |
 |---|---|
-| `GITHUB_CLIENT_ID` | GitHub OAuth app client ID |
-| `GITHUB_CLIENT_SECRET` | GitHub OAuth app client secret |
-| `GOOGLE_CLIENT_ID` | Google OAuth client ID |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth app credentials |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth credentials |
 
 Omit these to disable the respective OAuth provider.
 
 ## Updating
 
-Pull the latest changes and rebuild:
-
 ```bash
 git pull origin main
-docker compose -f docker-compose.prod.yml build
-docker compose -f docker-compose.prod.yml up -d
+docker compose --profile local --profile app up -d --build
 ```
 
-Run any new migrations after updating:
-
-```bash
-make migrate
-```
+The `migrate` job applies any new migrations before the API and auth
+server restart. Migrations are forward-only; there are no down
+migrations.
 
 ## Backup Strategy
 
@@ -136,21 +151,24 @@ make migrate
 The Postgres data is persisted in a Docker volume (`pgdata`). Back it up regularly:
 
 ```bash
-docker compose -f docker-compose.prod.yml exec postgres \
+docker compose --profile local exec postgres \
   pg_dump -U zenv zenv > backup-$(date +%Y%m%d).sql
 ```
 
 Restore from a backup:
 
 ```bash
-docker compose -f docker-compose.prod.yml exec -T postgres \
+docker compose --profile local exec -T postgres \
   psql -U zenv zenv < backup-20250101.sql
 ```
 
 ### Redis
 
-Redis data is persisted in the `redisdata` volume. It is used for session state and cache. Losing Redis data means active sessions are invalidated (users will need to log in again) but no secrets are lost.
+Redis data is persisted in the `redisdata` volume with append-only
+persistence. It holds session state, rate limits, vault-unlock state,
+and the audit queue. Losing Redis data invalidates active sessions but
+loses no secrets.
 
 ### What About Encryption Keys?
 
-The server only stores ciphertext. No encryption keys exist on the server to back up. If you need disaster recovery for encrypted data, the critical piece is the **user's Vault Key** -- which is the user's responsibility to retain.
+The server only stores ciphertext. No encryption keys exist on the server to back up. If you need disaster recovery for encrypted data, the critical piece is the **user's Vault Key**, which is the user's responsibility to retain.

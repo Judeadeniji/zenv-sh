@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	pgContainerName    = "zenv-test-postgres"
+	pgContainerName    = "zenv-test-postgres-v2"
 	redisContainerName = "zenv-test-redis"
 )
 
