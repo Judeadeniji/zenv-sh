@@ -165,11 +165,16 @@ jobs:
             docker compose -p zenv-prod --profile app config -q
 
       - name: Build images and boot the bundled stack
-        run: docker compose -p zenv-prod --profile local --profile app up -d --build --wait --wait-timeout 600
+        run: |
+          trap 'echo "::error title=boot-smoke boot::up --wait failed (exit $?)"' ERR
+          docker compose -p zenv-prod --profile local --profile app up -d --build --wait --wait-timeout 600
 
       - name: Smoke checks through Caddy
         run: |
-          set -euo pipefail
+          set -euxo pipefail
+          # Surface the failing command as a check annotation, readable
+          # via the check-run API without opening job logs.
+          trap 'echo "::error title=boot-smoke smoke::line $LINENO failed: $BASH_COMMAND"' ERR
           resolve="--resolve app.zenv.localhost:443:127.0.0.1 --resolve auth.zenv.localhost:443:127.0.0.1 --resolve api.zenv.localhost:443:127.0.0.1"
           curl -skf $resolve https://api.zenv.localhost/health
           echo
@@ -182,13 +187,19 @@ jobs:
             -H 'Content-Type: application/json' \
             -H 'Origin: https://app.zenv.localhost' \
             -d '{"name":"Smoke Test","email":"smoke@example.com","password":"smoke-test-password-123"}' \
-            https://auth.zenv.localhost/api/auth/sign-up/email
-          echo
+            https://auth.zenv.localhost/api/auth/sign-up/email \
+            -o /tmp/signup.json
+          echo "signup response (throwaway CI account):"
+          cat /tmp/signup.json; echo
+          echo "cookie jar names/domains:"
+          awk '!/^#/ && NF {print $1, $6}' /tmp/cookies.txt || true
           # Assert the session actually round-trips: get-session can
           # return HTTP 200 with null if signup set no usable cookie.
           curl -skf $resolve -b /tmp/cookies.txt \
             https://auth.zenv.localhost/api/auth/get-session \
             -o /tmp/session.json
+          echo "get-session response:"
+          cat /tmp/session.json; echo
           jq -e '.session.id | strings | select(length > 0)' /tmp/session.json >/dev/null
           jq -e '.user.email == "smoke@example.com"' /tmp/session.json >/dev/null
           echo "session round-trip ok"
@@ -218,6 +229,18 @@ jobs:
         run: |
           docker compose -p zenv-prod --profile local --profile app ps -a
           docker compose -p zenv-prod --profile local --profile app logs --tail=200
+          # Also emit ps summary and per-service log tails as check
+          # annotations so failures are diagnosable via the check-run
+          # API. Keep to 8 annotations, each truncated.
+          annotate() {
+            title="$1"; shift
+            body="$("$@" 2>&1 | tail -c 3000 | python3 -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","%0D").replace("\n","%0A"))')"
+            echo "::error title=$title::$body"
+          }
+          annotate "boot-smoke ps" docker compose -p zenv-prod --profile local --profile app ps -a --format '{{.Service}} {{.Status}}'
+          for svc in postgres redis migrate api auth web caddy; do
+            annotate "boot-smoke logs $svc" docker compose -p zenv-prod --profile local --profile app logs --tail=30 "$svc"
+          done
 
       - name: Tear down
         if: always()
