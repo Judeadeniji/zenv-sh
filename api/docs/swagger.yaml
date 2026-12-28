@@ -149,6 +149,9 @@ definitions:
         type: string
       organization_id:
         type: string
+      project_id:
+        description: client-generated UUID for idempotent retries
+        type: string
       project_salt:
         description: base64 — generated client-side
         type: string
@@ -192,7 +195,14 @@ definitions:
       name:
         type: string
       permission:
-        description: read | read_write
+        description: read | create | update | delete | write | read_write
+        enum:
+        - read
+        - create
+        - update
+        - delete
+        - write
+        - read_write
         type: string
       project_id:
         type: string
@@ -371,6 +381,46 @@ definitions:
         type: integer
       total_pages:
         type: integer
+    type: object
+  api_internal_handler.OnboardingPatchRequest:
+    properties:
+      import_completed_at:
+        type: string
+      import_skipped:
+        type: boolean
+      invitation_id:
+        type: string
+      org_id:
+        type: string
+      pending_project_id:
+        type: string
+      project_id:
+        type: string
+      project_skipped:
+        type: boolean
+    type: object
+  api_internal_handler.OnboardingStateResponse:
+    properties:
+      completed:
+        type: boolean
+      import_completed_at:
+        type: string
+      import_skipped:
+        type: boolean
+      invitation_id:
+        type: string
+      org_id:
+        type: string
+      pending_project_id:
+        type: string
+      project_id:
+        type: string
+      project_skipped:
+        type: boolean
+      run_id:
+        type: string
+      step:
+        type: string
     type: object
   api_internal_handler.OrgKeyGrantMember:
     properties:
@@ -833,10 +883,18 @@ definitions:
     enum:
     - read
     - read_write
+    - create
+    - update
+    - delete
+    - write
     type: string
     x-enum-varnames:
     - Permission_Read
     - Permission_ReadWrite
+    - Permission_Create
+    - Permission_Update
+    - Permission_Delete
+    - Permission_Write
   github_com_Judeadeniji_zenv-sh_api_internal_store_gen_zenv_public_model.RecoveryStatus:
     enum:
     - pending
@@ -1629,6 +1687,38 @@ paths:
       summary: Unlock vault
       tags:
       - auth
+  /onboarding:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Returns the current onboarding step and state for the authenticated
+            user
+          schema:
+            $ref: '#/definitions/api_internal_handler.OnboardingStateResponse'
+      tags:
+      - onboarding
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: Onboarding state update
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api_internal_handler.OnboardingPatchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Updates onboarding state and returns the current canonical
+            state
+          schema:
+            $ref: '#/definitions/api_internal_handler.OnboardingStateResponse'
+      tags:
+      - onboarding
   /orgs/{orgID}/key-grant:
     get:
       description: Returns the organization private key wrapped with the caller's
@@ -2460,8 +2550,9 @@ paths:
   /sdk/projects/{projectID}/key-grant:
     get:
       description: Returns the **token creator's** wrapped project vault key for the
-        given project. For org-scoped grants also returns the creator's wrapped organization
-        private key when available. Not a generic lookup for arbitrary users.
+        token's own project (other projects are forbidden). For org-scoped grants
+        also returns the creator's wrapped organization private key when available.
+        Not a generic lookup for arbitrary users.
       parameters:
       - description: Project ID
         in: path
@@ -2926,11 +3017,11 @@ paths:
     post:
       consumes:
       - application/json
-      description: 'Issues a new service token on behalf of the **authenticated token''s
-        creator** (the `created_by` user from the parent token). Same semantics as
-        dashboard token create: plaintext returned once, stored as a hash. Requires
-        a valid service token with `read_write` when routed through the SDK write
-        group.'
+      description: Issues a new service token on behalf of the **authenticated token's
+        creator** (the `created_by` user from the parent token). Plaintext returned
+        once, stored as a hash. Requires a `read_write` developer token; the child
+        token is attenuated to the parent's project and environment and cannot outlive
+        the parent.
       parameters:
       - description: project_id, name, environment; optional permission (read|read_write,
           default read) and expires_at (RFC3339)
@@ -2995,7 +3086,8 @@ paths:
   /sdk/vault:
     get:
       description: Returns the token creator's vault crypto material for client-side
-        key derivation.
+        key derivation. Requires a `read_write` developer token whose creator is still
+        an org member.
       produces:
       - application/json
       responses:

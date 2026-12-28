@@ -1473,6 +1473,53 @@
                 }
             }
         },
+        "/onboarding": {
+            "get": {
+                "tags": [
+                    "onboarding"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returns the current onboarding step and state for the authenticated user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api_internal_handler.OnboardingStateResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "tags": [
+                    "onboarding"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/api_internal_handler.OnboardingPatchRequest"
+                            }
+                        }
+                    },
+                    "description": "Onboarding state update",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Updates onboarding state and returns the current canonical state",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api_internal_handler.OnboardingStateResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/orgs/{orgID}/key-grant": {
             "get": {
                 "security": [
@@ -3027,7 +3074,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the **token creator's** wrapped project vault key for the given project. For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.",
+                "description": "Returns the **token creator's** wrapped project vault key for the token's own project (other projects are forbidden). For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.",
                 "tags": [
                     "sdk"
                 ],
@@ -3833,7 +3880,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Issues a new service token on behalf of the **authenticated token's creator** (the `created_by` user from the parent token). Same semantics as dashboard token create: plaintext returned once, stored as a hash. Requires a valid service token with `read_write` when routed through the SDK write group.",
+                "description": "Issues a new service token on behalf of the **authenticated token's creator** (the `created_by` user from the parent token). Plaintext returned once, stored as a hash. Requires a `read_write` developer token; the child token is attenuated to the parent's project and environment and cannot outlive the parent.",
                 "tags": [
                     "sdk"
                 ],
@@ -3945,7 +3992,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the token creator's vault crypto material for client-side key derivation.",
+                "description": "Returns the token creator's vault crypto material for client-side key derivation. Requires a `read_write` developer token whose creator is still an org member.",
                 "tags": [
                     "sdk"
                 ],
@@ -5441,6 +5488,10 @@
                     "organization_id": {
                         "type": "string"
                     },
+                    "project_id": {
+                        "description": "client-generated UUID for idempotent retries",
+                        "type": "string"
+                    },
                     "project_salt": {
                         "description": "base64 — generated client-side",
                         "type": "string"
@@ -5500,8 +5551,16 @@
                         "type": "string"
                     },
                     "permission": {
-                        "description": "read | read_write",
-                        "type": "string"
+                        "description": "read | create | update | delete | write | read_write",
+                        "type": "string",
+                        "enum": [
+                            "read",
+                            "create",
+                            "update",
+                            "delete",
+                            "write",
+                            "read_write"
+                        ]
                     },
                     "project_id": {
                         "type": "string"
@@ -5764,6 +5823,67 @@
                     },
                     "total_pages": {
                         "type": "integer"
+                    }
+                }
+            },
+            "api_internal_handler.OnboardingPatchRequest": {
+                "type": "object",
+                "properties": {
+                    "import_completed_at": {
+                        "type": "string"
+                    },
+                    "import_skipped": {
+                        "type": "boolean"
+                    },
+                    "invitation_id": {
+                        "type": "string"
+                    },
+                    "org_id": {
+                        "type": "string"
+                    },
+                    "pending_project_id": {
+                        "type": "string"
+                    },
+                    "project_id": {
+                        "type": "string"
+                    },
+                    "project_skipped": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "api_internal_handler.OnboardingStateResponse": {
+                "type": "object",
+                "properties": {
+                    "completed": {
+                        "type": "boolean"
+                    },
+                    "import_completed_at": {
+                        "type": "string"
+                    },
+                    "import_skipped": {
+                        "type": "boolean"
+                    },
+                    "invitation_id": {
+                        "type": "string"
+                    },
+                    "org_id": {
+                        "type": "string"
+                    },
+                    "pending_project_id": {
+                        "type": "string"
+                    },
+                    "project_id": {
+                        "type": "string"
+                    },
+                    "project_skipped": {
+                        "type": "boolean"
+                    },
+                    "run_id": {
+                        "type": "string"
+                    },
+                    "step": {
+                        "type": "string"
                     }
                 }
             },
@@ -6437,11 +6557,19 @@
                 "type": "string",
                 "enum": [
                     "read",
-                    "read_write"
+                    "read_write",
+                    "create",
+                    "update",
+                    "delete",
+                    "write"
                 ],
                 "x-enum-varnames": [
                     "Permission_Read",
-                    "Permission_ReadWrite"
+                    "Permission_ReadWrite",
+                    "Permission_Create",
+                    "Permission_Update",
+                    "Permission_Delete",
+                    "Permission_Write"
                 ]
             },
             "github_com_Judeadeniji_zenv-sh_api_internal_store_gen_zenv_public_model.RecoveryStatus": {

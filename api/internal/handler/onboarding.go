@@ -52,6 +52,11 @@ type OnboardingPatchRequest struct {
 }
 
 // Get returns the canonical onboarding state for the authenticated user.
+//
+//	@Tags		onboarding
+//	@Produce	json
+//	@Success	200	{object}	OnboardingStateResponse	"Returns the current onboarding step and state for the authenticated user"
+//	@Router		/onboarding [get]
 func (h *OnboardingHandler) Get(w http.ResponseWriter, r *http.Request) {
 	sess := middleware.GetSession(r.Context())
 	if sess == nil {
@@ -111,6 +116,13 @@ func (h *OnboardingHandler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 // Patch records monotonic onboarding facts and returns the canonical state.
+//
+//	@Tags		onboarding
+//	@Accept		json
+//	@Produce	json
+//	@Param		body	body		OnboardingPatchRequest	true	"Onboarding state update"
+//	@Success	200		{object}	OnboardingStateResponse	"Updates onboarding state and returns the current canonical state"
+//	@Router		/onboarding [patch]
 func (h *OnboardingHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	sess := middleware.GetSession(r.Context())
 	if sess == nil {
