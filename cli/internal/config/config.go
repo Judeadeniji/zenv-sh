@@ -3,6 +3,8 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +19,10 @@ import (
 //
 // Resolution order (highest wins):
 //
-//	CLI flags → .zenv → per-project credentials → legacy global credentials → env vars → defaults
+//	project/env: CLI flags → .zenv → env vars
+//	api_url/auth_url: env vars → global config → defaults (never .zenv: a
+//	repo-local file must not redirect credentials to an attacker's server)
+//	token/project_key: per-project credentials → legacy global credentials → env vars
 const (
 	KeyAPIURL     = "api_url"
 	KeyAuthURL    = "auth_url"
@@ -37,13 +42,15 @@ type Config struct {
 	Env        string
 }
 
-// Load resolves config: flags → .zenv → per-project creds → global creds → env vars → defaults.
+// Load resolves config. Server URLs come only from env vars or global
+// config, never from the repo-local .zenv file.
 func Load(flagProject, flagEnv string) *Config {
 	scrubLocalOnlyFromGlobal()
 
 	global := loadGlobalConfig()
 	legacyGlobal := loadGlobalCredentials()
 	local := findDotZenv()
+	warnIgnoredLocalServerURLs(local)
 
 	project := first(local[KeyProject], os.Getenv("ZENV_PROJECT"))
 	env := first(local[KeyEnv], os.Getenv("ZENV_ENV"))
@@ -62,8 +69,8 @@ func Load(flagProject, flagEnv string) *Config {
 	}
 
 	c := &Config{
-		APIURL:     first(local[KeyAPIURL], global[KeyAPIURL], os.Getenv("ZENV_API_URL"), "http://localhost:8080"),
-		AuthURL:    first(local[KeyAuthURL], global[KeyAuthURL], os.Getenv("ZENV_AUTH_URL"), "http://localhost:3000"),
+		APIURL:     first(os.Getenv("ZENV_API_URL"), global[KeyAPIURL], "http://localhost:8080"),
+		AuthURL:    first(os.Getenv("ZENV_AUTH_URL"), global[KeyAuthURL], "http://localhost:3000"),
 		Token:      first(projectCreds[KeyToken], legacyGlobal[KeyToken], os.Getenv("ZENV_TOKEN")),
 		ProjectKey: first(projectCreds[KeyProjectKey], legacyGlobal[KeyProjectKey], os.Getenv("ZENV_PROJECT_KEY")),
 		Project:    project,
@@ -115,6 +122,11 @@ func Set(key, value string) error {
 	if isCredential(key) {
 		return fmt.Errorf("%s must use per-project storage — run: zenv config set %s <value>  (with project in .zenv)\n  or dare global: zenv config set --global %s <value>", key, key, key)
 	}
+	if isServerURL(key) {
+		if err := validateServerURL(key, value); err != nil {
+			return err
+		}
+	}
 	return setKV(globalConfigPath(), key, value)
 }
 
@@ -160,6 +172,9 @@ func SetLocal(key, value string) error {
 	if isCredential(key) {
 		return fmt.Errorf("%s must be stored per-project — use: zenv login / zenv unlock", key)
 	}
+	if isServerURL(key) {
+		return fmt.Errorf("%s is never read from .zenv (a repo-local file must not redirect credentials) — use: zenv config set --global %s <value>", key, key)
+	}
 	path := findDotZenvPath()
 	if path == "" {
 		path = ".zenv"
@@ -183,6 +198,63 @@ func ListLocal() map[string]string {
 		return map[string]string{}
 	}
 	return kv
+}
+
+func isServerURL(key string) bool {
+	return key == KeyAPIURL || key == KeyAuthURL
+}
+
+// warnIgnoredLocalServerURLs warns when .zenv carries api_url/auth_url.
+// Those fields are ignored: honoring them would let any cloned repo point
+// the CLI (and its Bearer token) at an attacker-controlled server.
+func warnIgnoredLocalServerURLs(local map[string]string) {
+	for _, key := range []string{KeyAPIURL, KeyAuthURL} {
+		if local[key] != "" {
+			fmt.Fprintf(os.Stderr, "Warning: ignoring %s in %s — server URLs are never read from repo-local config. Set it globally instead: zenv config set --global %s <value>\n", key, findDotZenvPath(), key)
+		}
+	}
+}
+
+// ValidateURLs checks that the resolved server URLs are safe to send
+// credentials to: HTTPS everywhere except loopback (local development).
+// ZENV_ALLOW_INSECURE_HTTP=1 is an explicit, environment-only override for
+// LAN self-hosting; it is never read from repo-local config.
+func (c *Config) ValidateURLs() error {
+	if err := validateServerURL(KeyAPIURL, c.APIURL); err != nil {
+		return err
+	}
+	return validateServerURL(KeyAuthURL, c.AuthURL)
+}
+
+func validateServerURL(key, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return fmt.Errorf("%s %q is not a valid URL", key, raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if isLoopbackHost(u.Hostname()) {
+			return nil
+		}
+		if os.Getenv("ZENV_ALLOW_INSECURE_HTTP") == "1" {
+			fmt.Fprintf(os.Stderr, "Warning: %s %s uses plaintext HTTP (ZENV_ALLOW_INSECURE_HTTP=1). Credentials will not be encrypted in transit.\n", key, raw)
+			return nil
+		}
+		return fmt.Errorf("%s %q uses plaintext HTTP for a non-loopback host; refusing to send credentials unencrypted. Use https://, or set ZENV_ALLOW_INSECURE_HTTP=1 if this is a trusted LAN deployment", key, raw)
+	default:
+		return fmt.Errorf("%s %q must use https:// (http:// is allowed only for loopback)", key, raw)
+	}
+}
+
+func isLoopbackHost(host string) bool {
+	host = strings.ToLower(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func isCredential(key string) bool {
@@ -214,7 +286,7 @@ func scrubLocalOnlyFromGlobal() {
 	}
 }
 
-func loadGlobalConfig() map[string]string     { return loadKV(globalConfigPath()) }
+func loadGlobalConfig() map[string]string      { return loadKV(globalConfigPath()) }
 func loadGlobalCredentials() map[string]string { return loadKV(globalCredsPath()) }
 
 func loadKV(path string) map[string]string {
