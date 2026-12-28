@@ -81,7 +81,7 @@ func (w *Writer) existingPartitions(ctx context.Context) ([]string, error) {
 		SELECT c.relname
 		FROM pg_inherits i
 		JOIN pg_class c ON c.oid = i.inhrelid
-		WHERE i.inhparent = 'audit_logs'::regclass`)
+		WHERE i.inhparent = 'public.audit_logs'::regclass`)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func (w *Writer) createPartition(ctx context.Context, t time.Time) error {
 	// parameterized identifiers in DDL. partitionName() only produces
 	// "audit_logs_YYYY_MM" from a time.Time, so there is no injection surface.
 	query := fmt.Sprintf(
-		`CREATE TABLE IF NOT EXISTS %s PARTITION OF audit_logs FOR VALUES FROM ('%s') TO ('%s')`,
+		`CREATE TABLE IF NOT EXISTS public.%s PARTITION OF public.audit_logs FOR VALUES FROM ('%s') TO ('%s')`,
 		name,
 		start.Format("2006-01-02"),
 		end.Format("2006-01-02"),
@@ -158,7 +158,7 @@ func (w *Writer) dropPartition(ctx context.Context, name string) error {
 	// Same as createPartition: DDL identifiers cannot be parameterized.
 	// name comes from expiredPartitions, which only selects names that
 	// parse as audit_logs_YYYY_MM, so the value is always safe.
-	query := fmt.Sprintf(`DROP TABLE IF EXISTS %s`, name)
+	query := fmt.Sprintf(`DROP TABLE IF EXISTS public.%s`, name)
 	_, err := w.db.ExecContext(ctx, query)
 	if err == nil {
 		slog.Info("audit: partition dropped", "name", name)

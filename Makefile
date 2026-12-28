@@ -1,4 +1,4 @@
-.PHONY: help init-env setup boot all build build-api build-cli auth-build test test-fast test-amnesia test-api test-cli lint dev-build dev-up dev-down dev-logs migrate migrate-check jet-gen swagger sdk-types dev-api dev-auth dev-app dev smoke clean
+.PHONY: help init-env setup boot all build build-api build-cli auth-build test test-fast test-amnesia test-api test-cli lint dev-build dev-up dev-start dev-down dev-logs migrate migrate-check jet-gen swagger sdk-types dev-api dev-auth dev-app dev smoke clean prod-up prod-up-external prod-down prod-reset prod-logs prod-ps prod-shell prod-check-bundled prod-check-external
 
 BIN := ./bin
 DATABASE_URL ?= postgres://zenv:zenv_dev@localhost:5434/zenv?sslmode=disable
@@ -122,28 +122,36 @@ lint:
 # Dev infrastructure (Docker)
 # ==========================================
 
+# Dev and prod use separate Compose projects, so their containers and
+# volumes never collide: `make dev-down` (down -v) can only delete dev
+# volumes, never production state.
+DEV_COMPOSE := -p zenv-dev
+
 # Local dev credentials for the bundled datastores. These match
-# api/.env.example and apps/identity/.env.example. Dev only: the
-# production stack reads real secrets from .env.
-export POSTGRES_PASSWORD ?= zenv_dev
-export REDIS_PASSWORD ?= zenv_dev
+# api/.env.example and apps/identity/.env.example. They are scoped to
+# the dev targets only: a global export would be inherited by the prod
+# targets and, because shell environment beats the env file in Compose
+# interpolation, would silently override strong passwords in .env.
+dev-build dev-up dev-down dev-logs: export POSTGRES_PASSWORD ?= zenv_dev
+dev-build dev-up dev-down dev-logs: export REDIS_PASSWORD ?= zenv_dev
 
 # Build the application images explicitly (use after dependency changes)
 dev-build:
-	docker compose --profile app build
+	docker compose $(DEV_COMPOSE) --profile app build
 
 # Start bundled Postgres + Redis for host-run dev services
 dev-up:
-	docker compose --profile local up -d
+	docker compose $(DEV_COMPOSE) --profile local up -d
 
 # Alias for dev-up (fast start, builds only when necessary)
 dev-start: dev-up
 
+# Deletes dev volumes only (zenv-dev project), never production state.
 dev-down:
-	docker compose --profile local down -v
+	docker compose $(DEV_COMPOSE) --profile local down -v
 
 dev-logs:
-	docker compose --profile local logs -f --tail=200
+	docker compose $(DEV_COMPOSE) --profile local logs -f --tail=200
 
 # ==========================================
 # Migrations – run on host (requires pnpm)
@@ -207,14 +215,47 @@ preview: build
 # --- Production stack (docker-compose.yml, see README-prod-local.md) ---
 # Bundled Postgres/Redis by default. For external datastores set
 # DATABASE_URL and REDIS_URL in the env file and use prod-up-external.
-PROD_COMPOSE := -f docker-compose.yml
+# Separate Compose project from dev (zenv-dev): production volumes are
+# zenv-prod_*, so no dev command can delete them. Direct `docker compose`
+# use must pass `-p zenv-prod` to target the same stack.
+PROD_COMPOSE := -p zenv-prod -f docker-compose.yml
 PROD_ENV_FILE ?= .env
 PROD_ENV_ARG := $(if $(wildcard $(PROD_ENV_FILE)),--env-file $(PROD_ENV_FILE),)
 
-prod-up:
+# Fail closed before starting: required secrets must be set (shell
+# environment or $(PROD_ENV_FILE)), non-empty, and not the dev default.
+# Values are read the way Compose resolves them: shell wins over env file.
+# Env-file parsing expects simple KEY=value lines (no quotes/exports),
+# matching .env.example.
+prod-check-bundled:
+	@for var in POSTGRES_PASSWORD REDIS_PASSWORD BETTER_AUTH_SECRET; do \
+		val=$$(printenv $$var || true); \
+		if [ -z "$$val" ] && [ -f "$(PROD_ENV_FILE)" ]; then \
+			val=$$(sed -n "s/^$$var=//p" "$(PROD_ENV_FILE)" | tail -n 1); \
+		fi; \
+		if [ -z "$$val" ]; then \
+			echo "error: $$var is not set in the shell or $(PROD_ENV_FILE); refusing to start production with an empty secret" >&2; exit 1; \
+		fi; \
+		if [ "$$val" = "zenv_dev" ]; then \
+			echo "error: $$var is the development default; set a strong secret in $(PROD_ENV_FILE)" >&2; exit 1; \
+		fi; \
+	done
+
+prod-check-external:
+	@for var in DATABASE_URL REDIS_URL BETTER_AUTH_SECRET; do \
+		val=$$(printenv $$var || true); \
+		if [ -z "$$val" ] && [ -f "$(PROD_ENV_FILE)" ]; then \
+			val=$$(sed -n "s/^$$var=//p" "$(PROD_ENV_FILE)" | tail -n 1); \
+		fi; \
+		if [ -z "$$val" ]; then \
+			echo "error: $$var is not set in the shell or $(PROD_ENV_FILE); prod-up-external requires external datastores" >&2; exit 1; \
+		fi; \
+	done
+
+prod-up: prod-check-bundled
 	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile local --profile app up -d --build --remove-orphans
 
-prod-up-external:
+prod-up-external: prod-check-external
 	docker compose $(PROD_COMPOSE) $(PROD_ENV_ARG) --profile app up -d --build --remove-orphans
 
 # Stops the stack. Volumes (database, Redis, certificates) are kept.

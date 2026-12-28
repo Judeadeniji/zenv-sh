@@ -1,11 +1,16 @@
 # zEnv production stack: one supported deployment path.
 #
 # Bundled Postgres/Redis (single host):
-#   docker compose --profile local --profile app up -d --build
+#   docker compose -p zenv-prod --profile local --profile app up -d --build
+#   (or: make prod-up)
 #
 # External Postgres/Redis (managed services):
 #   Set DATABASE_URL and REDIS_URL in .env, then:
-#   docker compose --profile app up -d --build
+#   docker compose -p zenv-prod --profile app up -d --build
+#   (or: make prod-up-external)
+#
+# The -p zenv-prod project name isolates production containers/volumes
+# from the dev stack (zenv-dev); always pass it for direct compose use.
 #
 # Migrations run once in the `migrate` service; api and auth wait for it
 # to complete successfully before starting.
@@ -49,15 +54,38 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     # Refuse to start without a password: Redis holds sessions,
     # rate-limit state, vault-unlock state, and the audit queue.
+    #
+    # Persistence: AOF (appendonly) plus RDB snapshots. Upgrading a
+    # volume created by the old snapshot-only config needs care: with
+    # appendonly on and no appendonlydir, Redis would ignore dump.rdb
+    # and start empty. So when only a snapshot exists, first load it
+    # in a loopback-only instance and CONFIG SET appendonly yes, which
+    # writes an AOF from the loaded dataset, then start normally.
+    # Any failure here exits instead of coming up healthy but empty.
     command:
       - sh
       - -c
       - |
+        set -e
         if [ -z "$$REDIS_PASSWORD" ]; then
           echo "REDIS_PASSWORD is required for the bundled Redis" >&2
           exit 1
         fi
-        exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes
+        if [ -f /data/dump.rdb ] && [ ! -d /data/appendonlydir ]; then
+          echo "redis: converting snapshot-only data to append-only file" >&2
+          redis-server --requirepass "$$REDIS_PASSWORD" --appendonly no \
+            --bind 127.0.0.1 --protected-mode yes --daemonize yes \
+            --dir /data --dbfilename dump.rdb
+          until redis-cli -a "$$REDIS_PASSWORD" ping 2>/dev/null | grep -q PONG; do sleep 1; done
+          redis-cli -a "$$REDIS_PASSWORD" CONFIG SET appendonly yes >/dev/null
+          while redis-cli -a "$$REDIS_PASSWORD" INFO persistence 2>/dev/null | grep -q '^aof_rewrite_in_progress:1'; do sleep 1; done
+          redis-cli -a "$$REDIS_PASSWORD" INFO persistence 2>/dev/null | grep -q '^aof_last_bgrewrite_status:ok'
+          redis-cli -a "$$REDIS_PASSWORD" SHUTDOWN NOSAVE || true
+          while redis-cli -a "$$REDIS_PASSWORD" ping >/dev/null 2>&1; do sleep 1; done
+          echo "redis: snapshot conversion complete" >&2
+        fi
+        exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes \
+          --save 3600 1 --save 300 100 --save 60 10000 --dir /data
     volumes:
       - redisdata:/data
     healthcheck:

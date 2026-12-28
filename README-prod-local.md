@@ -27,7 +27,7 @@ and auth server start; there is no manual migration step.
 Trust the Caddy local CA once, so browsers accept the local HTTPS:
 
 ```sh
-docker compose --profile app exec caddy caddy trust
+docker compose -p zenv-prod --profile app exec caddy caddy trust
 ```
 
 ## Check status
@@ -58,3 +58,7 @@ Copy `.env.example` instead, set real domains, a real `ACME_EMAIL`,
 and strong secrets. For managed Postgres/Redis, set `DATABASE_URL` and
 `REDIS_URL` in `.env` and run `make prod-up-external` so the bundled
 datastores are not started.
+
+Production uses the `zenv-prod` Compose project, isolated from the dev
+stack (`zenv-dev`), so `make dev-down` cannot delete production volumes.
+Pass `-p zenv-prod` for any direct `docker compose` command.

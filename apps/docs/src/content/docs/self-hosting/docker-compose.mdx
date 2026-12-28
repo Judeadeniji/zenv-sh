@@ -1,6 +1,6 @@
 ---
 title: Docker Compose
-description: Self-host the entire zEnv stack with Docker Compose: dashboard, API server, auth server, Postgres, Redis, and Caddy.
+description: "Self-host the entire zEnv stack with Docker Compose: dashboard, API server, auth server, Postgres, Redis, and Caddy."
 ---
 
 import Steps from '@components/Steps.astro';
@@ -11,6 +11,15 @@ repository root. The `app` profile runs the application services
 profile adds bundled Postgres and Redis for single-host deployments.
 For managed datastores, set `DATABASE_URL` and `REDIS_URL` and start
 only the `app` profile.
+
+Production runs in its own Compose project, `zenv-prod`, separate from
+the development stack (`zenv-dev`), so development commands such as
+`make dev-down` can never delete production volumes. Always pass
+`-p zenv-prod` when using `docker compose` directly, or use the
+`make prod-*` targets, which also refuse to start with empty or
+development-default secrets. If you ran an older version without the
+project name, its volumes live under the old project name and are not
+picked up automatically; migrate them deliberately before switching.
 
 ## Prerequisites
 
@@ -49,14 +58,14 @@ only the `app` profile.
    Bundled Postgres and Redis:
 
    ```bash
-   docker compose --profile local --profile app up -d --build
+   docker compose -p zenv-prod --profile local --profile app up -d --build
    ```
 
    External (managed) Postgres and Redis, with `DATABASE_URL` and
    `REDIS_URL` set in `.env`:
 
    ```bash
-   docker compose --profile app up -d --build
+   docker compose -p zenv-prod --profile app up -d --build
    ```
 
    This starts:
@@ -137,7 +146,7 @@ Omit these to disable the respective OAuth provider.
 
 ```bash
 git pull origin main
-docker compose --profile local --profile app up -d --build
+docker compose -p zenv-prod --profile local --profile app up -d --build
 ```
 
 The `migrate` job applies any new migrations before the API and auth
@@ -151,23 +160,26 @@ migrations.
 The Postgres data is persisted in a Docker volume (`pgdata`). Back it up regularly:
 
 ```bash
-docker compose --profile local exec postgres \
+docker compose -p zenv-prod --profile local exec postgres \
   pg_dump -U zenv zenv > backup-$(date +%Y%m%d).sql
 ```
 
 Restore from a backup:
 
 ```bash
-docker compose --profile local exec -T postgres \
+docker compose -p zenv-prod --profile local exec -T postgres \
   psql -U zenv zenv < backup-20250101.sql
 ```
 
 ### Redis
 
 Redis data is persisted in the `redisdata` volume with append-only
-persistence. It holds session state, rate limits, vault-unlock state,
-and the audit queue. Losing Redis data invalidates active sessions but
-loses no secrets.
+persistence plus periodic snapshots. It holds session state, rate
+limits, vault-unlock state, and the audit queue. Losing Redis data
+invalidates active sessions but loses no secrets. Upgrading a volume
+created by the older snapshot-only configuration is handled at startup:
+the existing snapshot is loaded and converted to an append-only file
+before Redis serves traffic, rather than being ignored.
 
 ### What About Encryption Keys?
 
