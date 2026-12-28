@@ -87,7 +87,7 @@ import Steps from '@components/Steps.astro';
 | Variable | Default | Description |
 |---|---|---|
 | `API_PORT` | `8080` | Host port for the API |
-| `CORS_ORIGINS` | (empty) | Comma-separated allowed origins |
+| `CORS_ORIGINS` | (empty) | Comma-separated allowed origins (CORS and CSRF allowlist; include the dashboard origin) |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 
 The API server automatically connects to Postgres and Redis using the Docker Compose internal DNS names (`postgres:5432`, `redis:6379`).
