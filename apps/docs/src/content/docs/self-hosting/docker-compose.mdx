@@ -203,14 +203,33 @@ Rolling back to the older snapshot-only configuration after conversion
 is not a plain config revert. The preserved snapshot is deliberately
 renamed so the old configuration cannot silently reopen the stale
 pre-conversion dataset, and any writes accepted by the append-only
-instance after conversion exist only in the append-only file. To roll
-back deliberately: stop the stack and all writers, back up the whole
-`redisdata` volume, then either restore that volume backup under the
-old configuration or, if no post-conversion writes need keeping, move
-`appendonlydir` aside and rename `dump.rdb.pre-aof-backup` back to
-`dump.rdb` before starting the old configuration. Verify the recovered
-key count and session behavior before reopening traffic; a health
-response alone does not prove state was recovered.
+instance after conversion exist only in the append-only file. A volume
+backup taken after conversion is not by itself safe to restore under
+the old configuration either: if Redis crashed after conversion but
+before its next snapshot, the backup can hold current append-only data
+without a current `dump.rdb`, and snapshot-only Redis does not replay
+the append-only file, so it would start empty or stale.
+
+To roll back deliberately:
+
+1. Stop the stack and all writers, and back up the whole `redisdata`
+   volume. Keep that backup untouched until the rollback is verified.
+2. Require a verified current RDB snapshot before starting the old
+   configuration. If the volume has no `dump.rdb` known to be current
+   (written after the last writes you need to keep), export one first:
+   load a copy of the volume backup in an isolated Redis instance with
+   append-only persistence enabled, let it finish loading, then run
+   `BGSAVE` and wait for it to complete. Use the resulting `dump.rdb`
+   as the rollback snapshot. Never point the old configuration at a
+   volume whose only current state is in `appendonlydir`.
+3. Only if no post-conversion writes need keeping may you instead move
+   `appendonlydir` aside and rename `dump.rdb.pre-aof-backup` back to
+   `dump.rdb`; that snapshot is the pre-conversion dataset, so this
+   discards everything written after conversion.
+4. Start the old configuration and verify the recovered key count and
+   session behavior before reopening traffic. These checks can detect
+   incomplete recovery but cannot recover missing state, and a health
+   response alone does not prove state was recovered.
 
 ### What About Encryption Keys?
 

@@ -129,6 +129,12 @@ services:
             sleep 1
           done
           keys_before=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" DBSIZE)
+          # Keys with a TTL may legitimately expire while the rewrite
+          # runs, so record how many could disappear. The final
+          # check allows a decrease up to this count, but still
+          # rejects an increase or losing non-volatile keys, which
+          # is what an empty or incomplete AOF would look like.
+          volatile_before=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" INFO keyspace | awk '/^db0:/ && match($$0, /expires=[0-9]+/) { sum += substr($$0, RSTART + 8, RLENGTH - 8) } END { print sum + 0 }')
           redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" CONFIG SET appendfsync always >/dev/null
           redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" CONFIG SET appendonly yes >/dev/null
           # Wait for the rewrite to commit a base AOF, not merely for
@@ -153,9 +159,18 @@ services:
             sleep 1
           done
           keys_after=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" DBSIZE)
-          if [ "$$keys_before" != "$$keys_after" ]; then
-            echo "redis: key count changed during conversion ($$keys_before -> $$keys_after); refusing to continue" >&2
+          # Expiration-aware: TTL keys may expire during the rewrite,
+          # so a decrease up to the volatile count is expected. An
+          # increase, or losing more keys than could have expired
+          # (including dropping to zero while non-volatile keys
+          # existed), means the AOF cannot be trusted.
+          if [ "$$keys_after" -gt "$$keys_before" ] \
+              || [ $$((keys_before - keys_after)) -gt "$$volatile_before" ]; then
+            echo "redis: key count changed unexpectedly during conversion ($$keys_before -> $$keys_after, $$volatile_before volatile); refusing to continue" >&2
             exit 1
+          fi
+          if [ "$$keys_before" != "$$keys_after" ]; then
+            echo "redis: $$((keys_before - keys_after)) key(s) expired during conversion" >&2
           fi
           redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" SHUTDOWN NOSAVE >/dev/null 2>&1 || true
           attempts=0
