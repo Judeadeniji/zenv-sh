@@ -256,11 +256,13 @@ prod-check-external:
 			echo "error: $$var is not set in the shell or $(PROD_ENV_FILE); prod-up-external requires external datastores" >&2; exit 1; \
 		fi; \
 		pw=""; \
-		case "$$val" in *://*) \
-			rest=$${val#*://}; authority=$${rest%%/*}; authority=$${authority%%\?*}; authority=$${authority%%#*}; \
-			case "$$authority" in *@*) \
-				userinfo=$${authority%@*}; \
-				case "$$userinfo" in *:*) pw=$${userinfo#*:} ;; esac ;; \
+		case "$$var" in DATABASE_URL|REDIS_URL) \
+			case "$$val" in *://*) \
+				rest=$${val#*://}; authority=$${rest%%/*}; authority=$${authority%%\?*}; authority=$${authority%%#*}; \
+				case "$$authority" in *@*) \
+					userinfo=$${authority%@*}; \
+					case "$$userinfo" in *:*) pw=$${userinfo#*:} ;; esac ;; \
+				esac ;; \
 			esac ;; \
 		esac; \
 		pw=$$(printf '%s' "$$pw" | awk '{ s = $$0; out = ""; hex = "0123456789abcdef"; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (c == "%" && i + 2 <= length(s)) { h = tolower(substr(s, i + 1, 2)); hi = index(hex, substr(h, 1, 1)); lo = index(hex, substr(h, 2, 1)); if (hi && lo) { out = out sprintf("%c", (hi - 1) * 16 + (lo - 1)); i += 2; continue } } out = out c } print out }'); \
