@@ -156,13 +156,13 @@ jobs:
 
       - name: Validate compose configuration
         run: |
-          docker compose --profile local --profile app config -q
+          docker compose -p zenv-prod --profile local --profile app config -q
           DATABASE_URL=postgres://zenv:ci@db.example.com:5432/zenv?sslmode=require \
           REDIS_URL=rediss://:ci@redis.example.com:6379/0 \
-            docker compose --profile app config -q
+            docker compose -p zenv-prod --profile app config -q
 
       - name: Build images and boot the bundled stack
-        run: docker compose --profile local --profile app up -d --build --wait --wait-timeout 600
+        run: docker compose -p zenv-prod --profile local --profile app up -d --build --wait --wait-timeout 600
 
       - name: Smoke checks through Caddy
         run: |
@@ -184,22 +184,33 @@ jobs:
           curl -skf $resolve -b /tmp/cookies.txt \
             https://auth.zenv.localhost/api/auth/get-session
           echo
-          # Migrations must have run exactly once and be recorded.
-          docker compose --profile local exec -T postgres \
+          # Migrations must all be recorded: count equals journal entries.
+          expected=$(python3 -c "import json; print(len(json.load(open('apps/identity/drizzle/meta/_journal.json'))['entries']))")
+          recorded=$(docker compose -p zenv-prod --profile local exec -T postgres \
             psql -U zenv -d zenv -tAc \
-            "SELECT count(*) FROM drizzle.__drizzle_migrations"
-          docker compose --profile local exec -T postgres \
+            "SELECT count(*) FROM drizzle.__drizzle_migrations")
+          echo "migrations recorded: $recorded (journal entries: $expected)"
+          test "$recorded" = "$expected"
+          # The granular permission enum values from 0009 must exist.
+          enum_ok=$(docker compose -p zenv-prod --profile local exec -T postgres \
             psql -U zenv -d zenv -tAc \
-            "SELECT 'create' = ANY(enum_range(NULL::permission)::text[])"
-          # Re-running the migration job is a no-op success.
-          docker compose --profile app run --rm migrate
+            "SELECT 'create' = ANY(enum_range(NULL::permission)::text[])")
+          echo "permission enum has 'create': $enum_ok"
+          test "$enum_ok" = "t"
+          # Re-running the migration job is a no-op success and records
+          # no additional migrations.
+          docker compose -p zenv-prod --profile app run --rm migrate
+          recorded_after=$(docker compose -p zenv-prod --profile local exec -T postgres \
+            psql -U zenv -d zenv -tAc \
+            "SELECT count(*) FROM drizzle.__drizzle_migrations")
+          test "$recorded_after" = "$expected"
 
       - name: Dump logs on failure
         if: failure()
         run: |
-          docker compose --profile local --profile app ps -a
-          docker compose --profile local --profile app logs --tail=200
+          docker compose -p zenv-prod --profile local --profile app ps -a
+          docker compose -p zenv-prod --profile local --profile app logs --tail=200
 
       - name: Tear down
         if: always()
-        run: docker compose --profile local --profile app down -v
+        run: docker compose -p zenv-prod --profile local --profile app down -v
