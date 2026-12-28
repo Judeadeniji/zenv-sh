@@ -47,6 +47,13 @@ export const auth = betterAuth({
 	},
 	trustedOrigins,
 	session: {
+		// Persist sessions in Postgres as well as Redis. With secondary
+		// storage alone, Better Auth never writes the session row, so
+		// no session id is generated and get-session returns a session
+		// object with no `id` field. Storing in the database also makes
+		// sessions survive Redis loss and lets the user-delete cascade
+		// revoke them; Redis remains the read cache.
+		storeSessionInDatabase: true,
 		expiresIn: 60 * 60 * 24, // 24 hours (seconds)
 		updateAge: 60 * 60, // refresh every hour
 		cookieCache: {
@@ -73,7 +80,9 @@ export const auth = betterAuth({
 		// CSRF mitigation: browsers do not send SameSite=Lax cookies on
 		// cross-site POST/PUT/PATCH/DELETE requests. Upgrading to "strict"
 		// would also block top-level cross-site navigations.
-		cookieAttributes: {
+		// NOTE: the option is `defaultCookieAttributes`; a
+		// `cookieAttributes` key here is silently ignored.
+		defaultCookieAttributes: {
 			sameSite: "lax",
 			httpOnly: true,
 		},

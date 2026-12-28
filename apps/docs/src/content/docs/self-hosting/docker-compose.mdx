@@ -185,9 +185,10 @@ docker compose -p zenv-prod --profile local exec -T postgres \
 ### Redis
 
 Redis data is persisted in the `redisdata` volume with append-only
-persistence plus periodic snapshots. It holds session state, rate
-limits, vault-unlock state, and the audit queue. Losing Redis data
-invalidates active sessions but loses no secrets. Upgrading a volume
+persistence plus periodic snapshots. It caches session state and holds
+rate limits, vault-unlock state, and the audit queue. Sessions are also
+persisted in Postgres, so losing Redis data does not invalidate active
+sessions, and it loses no secrets. Upgrading a volume
 created by the older snapshot-only configuration is handled at startup:
 the existing snapshot is loaded and converted to an append-only file
 before Redis serves traffic, rather than being ignored. Conversion is
