@@ -29,6 +29,7 @@ type TokenInfo struct {
 	Environment model.Environment
 	Permission  model.Permission // read | create | update | delete | write | read_write
 	CreatedBy   string           // zEnv user ID of the token creator
+	ExpiresAt   *time.Time       // nil means the token does not expire
 }
 
 // IsWriteAllowed returns true if this token may perform any write operation.
@@ -63,6 +64,15 @@ func (t *TokenInfo) CanUpdate() bool {
 func (t *TokenInfo) CanDelete() bool {
 	return t.Permission == model.Permission_Delete ||
 		t.Permission == model.Permission_Write || t.Permission == model.Permission_ReadWrite
+}
+
+// CanManageTokens reports whether the token may perform token-management or
+// developer-unlock operations. Only a read_write ("developer") token may do
+// so, and handlers further attenuate it to its own project/environment:
+// read-only or granular write tokens minted for CI must never be able to
+// mint/revoke tokens or fetch the creator's personal vault material.
+func (t *TokenInfo) CanManageTokens() bool {
+	return t.Permission == model.Permission_ReadWrite
 }
 
 // GetTokenInfo retrieves token info from the request context.
@@ -135,6 +145,7 @@ func (ta *TokenAuth) Authenticate(next http.Handler) http.Handler {
 			ProjectID:   token.ProjectID.String(),
 			Environment: token.Environment,
 			Permission:  token.Permission,
+			ExpiresAt:   token.ExpiresAt,
 		}
 		if token.CreatedBy != nil {
 			info.CreatedBy = token.CreatedBy.String()
@@ -150,6 +161,32 @@ func (ta *TokenAuth) Authenticate(next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// RequireRead rejects requests from tokens without read permission
+// (e.g. create/update/delete/write-only tokens must not read secrets).
+func RequireRead(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := GetTokenInfo(r.Context())
+		if info == nil || !info.CanRead() {
+			jsonError(w, "read permission required", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireReadWrite rejects requests from tokens that are not read_write
+// developer tokens (token management, vault-material/unlock endpoints).
+func RequireReadWrite(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := GetTokenInfo(r.Context())
+		if info == nil || !info.CanManageTokens() {
+			jsonError(w, "read_write permission required", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

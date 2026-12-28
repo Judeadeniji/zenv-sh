@@ -212,8 +212,10 @@ func TestGetVaultMaterial_ForTokenCreator(t *testing.T) {
 	test_util.CreateZenvUser(t, ts.DB, identity.IdentityID, identity.Email)
 	_, projectID := test_util.CreateProject(t, ts.DB, uuid.MustParse(identity.IdentityID))
 
+	// Vault material requires a read_write developer token (CLI unlock);
+	// read-only CI tokens are forbidden — see token_authz_test.go.
 	svcToken := test_util.CreateServiceTokenForCreator(
-		t, ts.DB, projectID, "development", "read",
+		t, ts.DB, projectID, "development", "read_write",
 		uuid.MustParse(identity.IdentityID),
 	)
 

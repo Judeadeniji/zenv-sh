@@ -129,8 +129,16 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 
 		r.Get("/whoami", tokens.Whoami)
 		r.Post("/usage/ops", usage.RecordOps)
-		r.Get("/vault", projects.GetVaultMaterial)
-		r.Post("/vault/verify", projects.VerifyVaultKey)
+
+		// Vault material / unlock verification: developer (read_write)
+		// tokens only — a leaked read-only CI token must not yield the
+		// creator's salt + wrapped DEK/private key for offline PIN
+		// brute-force. Handlers additionally check creator membership.
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.RequireReadWrite)
+			r.Get("/vault", projects.GetVaultMaterial)
+			r.Post("/vault/verify", projects.VerifyVaultKey)
+		})
 
 		// Projects
 		r.Get("/projects", projects.List)
@@ -139,16 +147,24 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 		r.Get("/projects/{projectID}/crypto", projects.GetCrypto)
 		r.Get("/projects/{projectID}/key-grant", projects.GetKeyGrantForToken)
 
-		// Tokens
-		r.Get("/tokens", tokens.List)
-		r.Post("/tokens", tokens.CreateForToken)
-		r.Delete("/tokens/{tokenID}", tokens.Revoke)
+		// Tokens — management requires a read_write developer token;
+		// handlers attenuate it to its own project/environment.
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.RequireReadWrite)
+			r.Get("/tokens", tokens.List)
+			r.Post("/tokens", tokens.CreateForToken)
+			r.Delete("/tokens/{tokenID}", tokens.Revoke)
+		})
 
-		// Secrets — read operations
-		r.Post("/secrets/bulk", secrets.BulkFetch)
-		r.Get("/secrets", secrets.List)
-		r.Get("/secrets/{nameHash}", secrets.Get)
-		r.Get("/secrets/{nameHash}/versions", secrets.Versions)
+		// Secrets — read operations (read or read_write tokens only;
+		// granular write-only tokens must not read)
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.RequireRead)
+			r.Post("/secrets/bulk", secrets.BulkFetch)
+			r.Get("/secrets", secrets.List)
+			r.Get("/secrets/{nameHash}", secrets.Get)
+			r.Get("/secrets/{nameHash}/versions", secrets.Versions)
+		})
 
 		// Secrets — write operations (granular permission checks)
 		r.Group(func(r chi.Router) {
