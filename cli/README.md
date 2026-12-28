@@ -58,10 +58,12 @@ Token format: `ze_{environment}_{random_hex}` (the prefix hints at the env; the 
 
 Implications:
 
-- Token management (`zenv tokens create/list/revoke`), `zenv unlock`, and
-  project creation require a **`read_write` developer token**, and only
-  within that token's project/environment. Read-only or granular CI tokens
-  cannot mint/revoke tokens or fetch vault material.
+- Token management (`zenv tokens create/list/revoke`) and `zenv unlock`
+  require a **`read_write` developer token**, and only within that
+  token's project/environment. Project creation also requires a
+  `read_write` developer token, but is organization-scoped: the token
+  can create a new project within its own organization. Read-only or
+  granular CI tokens cannot mint/revoke tokens or fetch vault material.
 - You need **different tokens** for dev vs prod or for different projects.
 - `zenv whoami` shows the token’s scope.
 - The CLI **refuses** to run secret commands if `.zenv` / flags point at a different project or env than the token (`project mismatch` / `environment mismatch`).

@@ -901,7 +901,7 @@ func (h *SecretsHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, toSecretResponse(item))
+	writeJSON(w, http.StatusOK, secretResponseForCaller(r, item))
 }
 
 // @Summary		Patch secret metadata
@@ -999,7 +999,7 @@ func (h *SecretsHandler) PatchMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, toSecretResponse(item))
+	writeJSON(w, http.StatusOK, secretResponseForCaller(r, item))
 }
 
 // --- Helpers ---
@@ -1038,6 +1038,20 @@ func decodeNameHash(s string) ([]byte, error) {
 		return b, nil
 	}
 	return base64.RawStdEncoding.DecodeString(s)
+}
+
+// secretResponseForCaller is toSecretResponse with ciphertext and nonce
+// stripped for service tokens without read permission. Write operations
+// that return the stored item (metadata PATCH, rollback) must not become
+// a read path for write-only tokens. Session callers and read/read_write
+// tokens get the full response.
+func secretResponseForCaller(r *http.Request, item model.VaultItems) SecretResponse {
+	resp := toSecretResponse(item)
+	if info := middleware.GetTokenInfo(r.Context()); info != nil && !info.CanRead() {
+		resp.Ciphertext = ""
+		resp.Nonce = ""
+	}
+	return resp
 }
 
 func toSecretResponse(item model.VaultItems) SecretResponse {

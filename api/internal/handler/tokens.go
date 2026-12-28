@@ -75,12 +75,46 @@ func (h *TokensHandler) tokenScope(r *http.Request, tokenID uuid.UUID) (uuid.UUI
 	return projectID, env, err
 }
 
+// authorizeTokenCreatorMember verifies the service token's creator is
+// still a member of the org that owns projectID. A removed member's
+// retained developer token must not keep managing tokens, matching the
+// creator-membership checks on minting, key-grant, and vault material.
+func (h *TokensHandler) authorizeTokenCreatorMember(w http.ResponseWriter, r *http.Request, projectID uuid.UUID) bool {
+	creatorID, err := tokenCreatorID(r)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "token creator is not a member of this organization"})
+		return false
+	}
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "project not found"})
+			return false
+		}
+		slog.Error("tokens.authorize: resolve project org", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to resolve project"})
+		return false
+	}
+	member, err := isOrgMember(r.Context(), h.db, creatorID, orgID)
+	if err != nil {
+		slog.Error("tokens.authorize: membership check", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to verify membership"})
+		return false
+	}
+	if !member {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "token creator is not a member of this organization"})
+		return false
+	}
+	return true
+}
+
 // authorizeTokenTarget verifies the caller may manage (revoke/destroy/list)
 // tokens belonging to targetProjectID/targetEnv.
 //
 // Service-token path: only a read_write developer token, attenuated to its
-// own project and environment — a CI token can never revoke tokens outside
-// its scope, and read/granular tokens cannot manage tokens at all.
+// own project and environment, whose creator is still an org member — a CI
+// token can never revoke tokens outside its scope, read/granular tokens
+// cannot manage tokens at all, and a removed creator's token loses access.
 // Session path: the user must be a member of the project's org.
 func (h *TokensHandler) authorizeTokenTarget(w http.ResponseWriter, r *http.Request, targetProjectID uuid.UUID, targetEnv model.Environment) bool {
 	if info := middleware.GetTokenInfo(r.Context()); info != nil {
@@ -92,7 +126,7 @@ func (h *TokensHandler) authorizeTokenTarget(w http.ResponseWriter, r *http.Requ
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "token not scoped to this project/environment"})
 			return false
 		}
-		return true
+		return h.authorizeTokenCreatorMember(w, r, targetProjectID)
 	}
 	return h.authorizeSessionProject(w, r, targetProjectID)
 }
@@ -448,6 +482,9 @@ func (h *TokensHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		if env := r.URL.Query().Get("environment"); env != "" && env != string(info.Environment) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "token not scoped to this environment"})
+			return
+		}
+		if !h.authorizeTokenCreatorMember(w, r, projectID) {
 			return
 		}
 	} else if !requireOrgMember(w, r, h.db, orgID) {

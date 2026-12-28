@@ -462,3 +462,100 @@ func TestTokenAuthz_ListProjectsForTokenScope(t *testing.T) {
 		t.Errorf("token project list = %+v, want only %s", result.Projects, projectID)
 	}
 }
+
+// A removed creator's retained read_write token must not revoke or list
+// same-scope tokens (CodeRabbit review on PR #16); while the creator is
+// still a member, both flows work.
+func TestTokenAuthz_RemovedCreatorCannotRevokeOrListTokens(t *testing.T) {
+	_, ownerID := unlockedSession(t, ts)
+	orgID, projectID := test_util.CreateProject(t, ts.DB, uuid.MustParse(ownerID))
+	owner := uuid.MustParse(ownerID)
+
+	targetID, _ := insertServiceToken(t, projectID, "development", "read", owner, nil)
+	_, devToken := insertServiceToken(t, projectID, "development", "read_write", owner, nil)
+
+	// Legitimate member flows still work.
+	resp := doReq(t, "GET", ts.URL+"/v1/sdk/tokens?project_id="+projectID.String(), nil, devToken)
+	assertStatus(t, resp, http.StatusOK)
+	resp.Body.Close()
+
+	// Creator removed from the org: list and revoke are forbidden, and
+	// the target token is not revoked.
+	removeOrgMember(t, orgID, owner)
+
+	resp = doReq(t, "GET", ts.URL+"/v1/sdk/tokens?project_id="+projectID.String(), nil, devToken)
+	assertStatus(t, resp, http.StatusForbidden)
+	resp.Body.Close()
+
+	resp = doReq(t, "DELETE", ts.URL+"/v1/sdk/tokens/"+targetID.String(), nil, devToken)
+	assertStatus(t, resp, http.StatusForbidden)
+	resp.Body.Close()
+
+	var revokedAt interface{}
+	if err := ts.DB.QueryRow(
+		`SELECT revoked_at FROM service_tokens WHERE id = $1`, targetID,
+	).Scan(&revokedAt); err != nil {
+		t.Fatalf("check target token: %v", err)
+	}
+	if revokedAt != nil {
+		t.Error("removed creator's token revoked a same-scope token")
+	}
+}
+
+// Write-only tokens must not obtain stored ciphertext/nonce through the
+// metadata PATCH response (CodeRabbit review on PR #16), but the metadata
+// update itself still applies; read_write tokens get the full response.
+func TestTokenAuthz_WriteOnlyTokenMetadataPatchNoCiphertext(t *testing.T) {
+	_, ownerID := unlockedSession(t, ts)
+	_, projectID := test_util.CreateProject(t, ts.DB, uuid.MustParse(ownerID))
+	owner := uuid.MustParse(ownerID)
+
+	_, rwToken := insertServiceToken(t, projectID, "development", "read_write", owner, nil)
+	nameHash := base64.StdEncoding.EncodeToString(amnesia.GenerateKey())
+	ciphertext := base64.StdEncoding.EncodeToString(amnesia.GenerateKey())
+	nonce := base64.StdEncoding.EncodeToString(amnesia.GenerateNonce())
+	resp := doReq(t, "POST", ts.URL+"/v1/sdk/secrets", jsonBody{
+		"project_id":  projectID.String(),
+		"environment": "development",
+		"name_hash":   nameHash,
+		"ciphertext":  ciphertext,
+		"nonce":       nonce,
+	}, rwToken)
+	assertStatus(t, resp, http.StatusCreated)
+	resp.Body.Close()
+
+	patchURL := fmt.Sprintf("%s/v1/sdk/secrets/%s/metadata?project_id=%s&environment=development",
+		ts.URL, nameHashToURL(t, nameHash), projectID)
+
+	for _, perm := range []string{"update", "write"} {
+		_, writeToken := insertServiceToken(t, projectID, "development", perm, owner, nil)
+		resp := doReq(t, "PATCH", patchURL, jsonBody{"description": "patched by " + perm}, writeToken)
+		assertStatus(t, resp, http.StatusOK)
+		var result struct {
+			Ciphertext string `json:"ciphertext"`
+			Nonce      string `json:"nonce"`
+			Metadata   struct {
+				Description string `json:"description"`
+			} `json:"metadata"`
+		}
+		decodeJSON(t, resp, &result)
+		if result.Ciphertext != "" || result.Nonce != "" {
+			t.Errorf("%s token received ciphertext/nonce via metadata PATCH", perm)
+		}
+		if result.Metadata.Description != "patched by "+perm {
+			t.Errorf("%s token metadata patch did not apply: %+v", perm, result.Metadata)
+		}
+	}
+
+	// Legitimate read_write flow still gets the full item.
+	resp = doReq(t, "PATCH", patchURL, jsonBody{"description": "patched by read_write"}, rwToken)
+	assertStatus(t, resp, http.StatusOK)
+	var result struct {
+		Ciphertext string `json:"ciphertext"`
+		Nonce      string `json:"nonce"`
+	}
+	decodeJSON(t, resp, &result)
+	if result.Ciphertext != ciphertext || result.Nonce != nonce {
+		t.Error("read_write token did not receive full secret response")
+	}
+}
