@@ -24,11 +24,20 @@ one-shot migration job, API, auth server, dashboard, and Caddy.
 Migrations run automatically in the `migrate` service before the API
 and auth server start; there is no manual migration step.
 
-Trust the Caddy local CA once, so browsers accept the local HTTPS:
+Trust the Caddy local CA once, so browsers accept the local HTTPS.
+`caddy trust` inside the container cannot update your host or browser
+trust store, so export the CA certificate and import it on the host:
 
 ```sh
-docker compose -p zenv-prod --profile app exec caddy caddy trust
+docker compose -p zenv-prod --profile app cp \
+  caddy:/data/caddy/pki/authorities/local/root.crt ./zenv-local-ca.crt
 ```
+
+Then import `zenv-local-ca.crt` into your operating system trust store
+and, for browsers with their own store (such as Firefox), into the
+browser's certificate authorities as well. Delete the exported file
+afterwards if you do not want it lying around; it is a public CA
+certificate, not a private key.
 
 ## Check status
 

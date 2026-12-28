@@ -144,9 +144,20 @@ Omit these to disable the respective OAuth provider.
 
 ## Updating
 
+Bundled Postgres and Redis:
+
 ```bash
 git pull origin main
 docker compose -p zenv-prod --profile local --profile app up -d --build
+```
+
+External (managed) Postgres and Redis, app profile only. Do not enable
+the `local` profile here: it would start bundled datastores that reject
+the empty bundled-datastore passwords and restart repeatedly.
+
+```bash
+git pull origin main
+docker compose -p zenv-prod --profile app up -d --build
 ```
 
 The `migrate` job applies any new migrations before the API and auth
@@ -179,7 +190,26 @@ limits, vault-unlock state, and the audit queue. Losing Redis data
 invalidates active sessions but loses no secrets. Upgrading a volume
 created by the older snapshot-only configuration is handled at startup:
 the existing snapshot is loaded and converted to an append-only file
-before Redis serves traffic, rather than being ignored.
+before Redis serves traffic, rather than being ignored. Conversion is
+recoverable if the container stops partway through: a marker file is
+written before the append-only file is enabled and removed only after
+the conversion is verified, so the next start discards any partial
+append-only output and redoes the conversion from the preserved
+snapshot instead of serving empty state. The original snapshot is kept
+in the volume as `dump.rdb.pre-aof-backup`.
+
+Rolling back to the older snapshot-only configuration after conversion
+is not a plain config revert. The preserved snapshot is deliberately
+renamed so the old configuration cannot silently reopen the stale
+pre-conversion dataset, and any writes accepted by the append-only
+instance after conversion exist only in the append-only file. To roll
+back deliberately: stop the stack and all writers, back up the whole
+`redisdata` volume, then either restore that volume backup under the
+old configuration or, if no post-conversion writes need keeping, move
+`appendonlydir` aside and rename `dump.rdb.pre-aof-backup` back to
+`dump.rdb` before starting the old configuration. Verify the recovered
+key count and session behavior before reopening traffic; a health
+response alone does not prove state was recovered.
 
 ### What About Encryption Keys?
 

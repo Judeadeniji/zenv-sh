@@ -189,8 +189,11 @@ sdk-types: swagger
 dev-api:
 	env $$(grep -v '^#' api/.env | xargs) portless api.zenv go run ./api/cmd/zenv-api
 
+# Pin the auth port: api/.env.example points AUTH_SERVER_URL at
+# localhost:3000, but Portless otherwise assigns a random 4000-4999
+# port and nothing listens on 3000. Port 3000 must stay free.
 dev-auth:
-	portless auth.zenv pnpm -C apps/identity run dev
+	PORTLESS_APP_PORT=3000 portless auth.zenv pnpm -C apps/identity run dev
 
 dev-app:
 	portless app.zenv pnpm -C apps/dashboard dev
@@ -224,15 +227,17 @@ PROD_ENV_ARG := $(if $(wildcard $(PROD_ENV_FILE)),--env-file $(PROD_ENV_FILE),)
 
 # Fail closed before starting: required secrets must be set (shell
 # environment or $(PROD_ENV_FILE)), non-empty, and not the dev default.
-# Values are read the way Compose resolves them: shell wins over env file.
+# Values are read the way Compose resolves them: shell wins over env
+# file, including an explicitly empty shell value, which must fail
+# here rather than fall through to the env file Compose would ignore.
 # Env-file parsing expects simple KEY=value lines (no quotes/exports),
 # matching .env.example.
 prod-check-bundled:
 	@for var in POSTGRES_PASSWORD REDIS_PASSWORD BETTER_AUTH_SECRET; do \
-		val=$$(printenv $$var || true); \
-		if [ -z "$$val" ] && [ -f "$(PROD_ENV_FILE)" ]; then \
+		if val=$$(printenv $$var); then :; \
+		elif [ -f "$(PROD_ENV_FILE)" ]; then \
 			val=$$(sed -n "s/^$$var=//p" "$(PROD_ENV_FILE)" | tail -n 1); \
-		fi; \
+		else val=""; fi; \
 		if [ -z "$$val" ]; then \
 			echo "error: $$var is not set in the shell or $(PROD_ENV_FILE); refusing to start production with an empty secret" >&2; exit 1; \
 		fi; \
@@ -243,10 +248,10 @@ prod-check-bundled:
 
 prod-check-external:
 	@for var in DATABASE_URL REDIS_URL BETTER_AUTH_SECRET; do \
-		val=$$(printenv $$var || true); \
-		if [ -z "$$val" ] && [ -f "$(PROD_ENV_FILE)" ]; then \
+		if val=$$(printenv $$var); then :; \
+		elif [ -f "$(PROD_ENV_FILE)" ]; then \
 			val=$$(sed -n "s/^$$var=//p" "$(PROD_ENV_FILE)" | tail -n 1); \
-		fi; \
+		else val=""; fi; \
 		if [ -z "$$val" ]; then \
 			echo "error: $$var is not set in the shell or $(PROD_ENV_FILE); prod-up-external requires external datastores" >&2; exit 1; \
 		fi; \

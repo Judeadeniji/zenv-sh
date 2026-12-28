@@ -22,7 +22,16 @@ const CONNECT_DELAY_MS = 2000;
 
 async function connect(url: string) {
 	for (let attempt = 1; ; attempt++) {
-		const sql = postgres(url, { max: 1 });
+		const sql = postgres(url, {
+			max: 1,
+			// The advisory lock is session-scoped. max: 1 alone does
+			// not preserve the session: postgres.js recycles
+			// connections after a 30-60 minute lifetime by default,
+			// which could close the connection (releasing the lock)
+			// while pg_advisory_lock waits or migrations run.
+			max_lifetime: 0,
+			idle_timeout: 0,
+		});
 		try {
 			await sql`select 1`;
 			return sql;

@@ -61,7 +61,25 @@ services:
     # and start empty. So when only a snapshot exists, first load it
     # in a loopback-only instance and CONFIG SET appendonly yes, which
     # writes an AOF from the loaded dataset, then start normally.
-    # Any failure here exits instead of coming up healthy but empty.
+    #
+    # Conversion is a recoverable state machine, because appendonlydir
+    # can exist before the first AOF rewrite commits a complete base
+    # file: a marker is persisted before AOF is enabled and removed
+    # only after the rewrite is verified and the original snapshot is
+    # preserved as dump.rdb.pre-aof-backup. While the marker exists
+    # the final server has never admitted writes, so on restart any
+    # partial appendonlydir is discarded and conversion redoes from
+    # the preserved snapshot. Any failure exits instead of coming up
+    # healthy but empty. Renaming the snapshot also means rolling
+    # back to the old snapshot-only config cannot silently reopen the
+    # stale pre-conversion dataset; see the self-hosting docs for the
+    # deliberate rollback procedure.
+    #
+    # The sh wrapper bypasses the image entrypoint's privilege drop
+    # (it only applies when redis-server is the first argument), so
+    # hand redis-server back to docker-entrypoint.sh, which drops to
+    # the redis user via gosu. chown first repairs root-owned files
+    # left by earlier root-run wrappers.
     command:
       - sh
       - -c
@@ -71,21 +89,104 @@ services:
           echo "REDIS_PASSWORD is required for the bundled Redis" >&2
           exit 1
         fi
-        if [ -f /data/dump.rdb ] && [ ! -d /data/appendonlydir ]; then
-          echo "redis: converting snapshot-only data to append-only file" >&2
-          redis-server --requirepass "$$REDIS_PASSWORD" --appendonly no \
-            --bind 127.0.0.1 --protected-mode yes --daemonize yes \
-            --dir /data --dbfilename dump.rdb
-          until redis-cli -a "$$REDIS_PASSWORD" ping 2>/dev/null | grep -q PONG; do sleep 1; done
-          redis-cli -a "$$REDIS_PASSWORD" CONFIG SET appendonly yes >/dev/null
-          while redis-cli -a "$$REDIS_PASSWORD" INFO persistence 2>/dev/null | grep -q '^aof_rewrite_in_progress:1'; do sleep 1; done
-          redis-cli -a "$$REDIS_PASSWORD" INFO persistence 2>/dev/null | grep -q '^aof_last_bgrewrite_status:ok'
-          redis-cli -a "$$REDIS_PASSWORD" SHUTDOWN NOSAVE || true
-          while redis-cli -a "$$REDIS_PASSWORD" ping >/dev/null 2>&1; do sleep 1; done
-          echo "redis: snapshot conversion complete" >&2
+        marker=/data/.zenv-aof-conversion-in-progress
+        backup=/data/dump.rdb.pre-aof-backup
+        chown -R redis:redis /data
+        # Interrupted after conversion completed and the snapshot was
+        # preserved, but before the marker was cleared: the AOF is
+        # complete, so just clear the marker and start normally.
+        if [ -f "$$marker" ] && [ ! -f /data/dump.rdb ] && [ -f "$$backup" ] \
+            && [ -f /data/appendonlydir/appendonly.aof.manifest ]; then
+          echo "redis: snapshot conversion already complete, clearing marker" >&2
+          rm -f "$$marker"
+          sync
         fi
-        exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes \
-          --save 3600 1 --save 300 100 --save 60 10000 --dir /data
+        # Convert when a snapshot exists and either a previous
+        # conversion was interrupted (marker present, partial AOF
+        # cannot be trusted), no AOF exists yet, or an AOF directory
+        # without a manifest was left by the pre-marker conversion.
+        if [ -f /data/dump.rdb ] && { [ -f "$$marker" ] \
+            || [ ! -f /data/appendonlydir/appendonly.aof.manifest ]; }; then
+          echo "redis: converting snapshot-only data to append-only file" >&2
+          printf 'conversion in progress; dump.rdb is authoritative\n' > "$$marker.tmp"
+          mv "$$marker.tmp" "$$marker"
+          chown redis:redis "$$marker"
+          sync
+          # Safe to discard: while the marker exists the final server
+          # has never served writes, so the snapshot is complete.
+          rm -rf /data/appendonlydir
+          docker-entrypoint.sh redis-server --requirepass "$$REDIS_PASSWORD" \
+            --appendonly no --save '' --bind 127.0.0.1 \
+            --protected-mode yes --daemonize yes \
+            --dir /data --dbfilename dump.rdb
+          attempts=0
+          until redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" ping 2>/dev/null | grep -q PONG; do
+            attempts=$$((attempts + 1))
+            if [ "$$attempts" -ge 120 ]; then
+              echo "redis: conversion instance did not start; refusing to serve empty state" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          keys_before=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" DBSIZE)
+          redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" CONFIG SET appendfsync always >/dev/null
+          redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" CONFIG SET appendonly yes >/dev/null
+          # Wait for the rewrite to commit a base AOF, not merely for
+          # the in-progress flag to read 0 before it starts.
+          attempts=0
+          while :; do
+            info=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" INFO persistence 2>/dev/null || true)
+            if printf '%s' "$$info" | grep -q '^aof_last_bgrewrite_status:err'; then
+              echo "redis: AOF rewrite failed; refusing to serve empty state" >&2
+              exit 1
+            fi
+            if printf '%s' "$$info" | grep -q '^aof_rewrite_in_progress:0' \
+                && [ -f /data/appendonlydir/appendonly.aof.manifest ] \
+                && ls /data/appendonlydir/*.base.rdb >/dev/null 2>&1; then
+              break
+            fi
+            attempts=$$((attempts + 1))
+            if [ "$$attempts" -ge 1800 ]; then
+              echo "redis: AOF rewrite did not complete; refusing to serve empty state" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          keys_after=$$(redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" DBSIZE)
+          if [ "$$keys_before" != "$$keys_after" ]; then
+            echo "redis: key count changed during conversion ($$keys_before -> $$keys_after); refusing to continue" >&2
+            exit 1
+          fi
+          redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" SHUTDOWN NOSAVE >/dev/null 2>&1 || true
+          attempts=0
+          while redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" ping >/dev/null 2>&1; do
+            attempts=$$((attempts + 1))
+            if [ "$$attempts" -ge 60 ]; then
+              echo "redis: conversion instance did not stop" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          # Preserve the original snapshot under a name the old
+          # snapshot-only config will not load, then clear the marker
+          # as the commit point. Interruption between the rename and
+          # marker removal is handled at the top of this script.
+          if [ -f "$$backup" ]; then
+            backup="$$backup.$$(date +%Y%m%d%H%M%S)"
+          fi
+          mv /data/dump.rdb "$$backup"
+          chown redis:redis "$$backup"
+          sync
+          rm -f "$$marker"
+          sync
+          echo "redis: snapshot conversion complete; original snapshot preserved at $$backup" >&2
+        fi
+        if [ -f "$$marker" ]; then
+          echo "redis: conversion marker present but snapshot missing; refusing to serve possibly empty state" >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh redis-server --requirepass "$$REDIS_PASSWORD" \
+          --appendonly yes --save 3600 1 --save 300 100 --save 60 10000 --dir /data
     volumes:
       - redisdata:/data
     healthcheck:

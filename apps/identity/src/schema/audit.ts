@@ -36,7 +36,10 @@ export const auditLogs = pgTable(
 			.notNull(),
 	},
 	(table) => [
-		primaryKey({ columns: [table.id, table.createdAt] }),
+		// Name matches the constraint migration 0003 installed
+		// (Postgres default for an unnamed PRIMARY KEY), so future
+		// generated migrations target the constraint that exists.
+		primaryKey({ name: "audit_logs_pkey", columns: [table.id, table.createdAt] }),
 		check(
 			"audit_logs_result_check",
 			sql`result IN ('success', 'denied', 'error')`,
