@@ -53,8 +53,11 @@ func New(db *sql.DB, rdb *redis.Client, cfg *config.Config) (*chi.Mux, *audit.Wr
 		}))
 	}
 
-	// Health check
+	// Health check. Register HEAD explicitly: chi does not answer HEAD
+	// for GET routes (405), and healthcheckers commonly probe with HEAD
+	// (e.g. wget --spider), which would mark a healthy API unhealthy.
 	r.Get("/health", healthHandler)
+	r.Head("/health", healthHandler)
 
 	// API versions
 	r.Route("/v1", func(r chi.Router) {

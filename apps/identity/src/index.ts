@@ -26,7 +26,9 @@ app.use(
 
 app.all("/auth/*", (c) => auth.handler(c.req.raw));
 
-app.get("/health", (c) => c.json({ status: "ok" }));
+// HEAD included: healthcheckers commonly probe with HEAD (wget --spider),
+// and a GET-only route does not answer it.
+app.on(["GET", "HEAD"], "/health", (c) => c.json({ status: "ok" }));
 
 const port = env.PORT;
 
