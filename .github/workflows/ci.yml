@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   go-test:
     name: Go Tests
@@ -181,9 +184,14 @@ jobs:
             -d '{"name":"Smoke Test","email":"smoke@example.com","password":"smoke-test-password-123"}' \
             https://auth.zenv.localhost/api/auth/sign-up/email
           echo
+          # Assert the session actually round-trips: get-session can
+          # return HTTP 200 with null if signup set no usable cookie.
           curl -skf $resolve -b /tmp/cookies.txt \
-            https://auth.zenv.localhost/api/auth/get-session
-          echo
+            https://auth.zenv.localhost/api/auth/get-session \
+            -o /tmp/session.json
+          jq -e '.session.id | strings | select(length > 0)' /tmp/session.json >/dev/null
+          jq -e '.user.email == "smoke@example.com"' /tmp/session.json >/dev/null
+          echo "session round-trip ok"
           # Migrations must all be recorded: count equals journal entries.
           expected=$(python3 -c "import json; print(len(json.load(open('apps/identity/drizzle/meta/_journal.json'))['entries']))")
           recorded=$(docker compose -p zenv-prod --profile local exec -T postgres \
