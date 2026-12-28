@@ -228,7 +228,7 @@ func (c *Config) ValidateURLs() error {
 
 func validateServerURL(key, raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Hostname() == "" {
 		return fmt.Errorf("%s %q is not a valid URL", key, raw)
 	}
 	switch u.Scheme {
@@ -249,6 +249,7 @@ func validateServerURL(key, raw string) error {
 }
 
 func isLoopbackHost(host string) bool {
+	host = strings.ToLower(host)
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}

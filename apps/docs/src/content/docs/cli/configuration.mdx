@@ -5,13 +5,27 @@ description: How the zEnv CLI resolves configuration -- flags, local files, glob
 
 ## Resolution Order
 
-The CLI resolves each configuration value using the first match from this priority chain (highest wins):
+There is no single priority chain: each kind of value resolves differently. Within each chain, the first match wins.
+
+**Project and environment**
 
 1. **CLI flags** -- `--project`, `--env`
 2. **Local `.zenv` file** -- found by walking up from the current directory; only `project` and `env` are read from it
-3. **Environment variables** -- `ZENV_API_URL`, `ZENV_AUTH_URL`, `ZENV_TOKEN`, `ZENV_VAULT_KEY`, `ZENV_PROJECT`, `ZENV_ENV`
-4. **Global config** -- `~/.config/zenv/config` and `~/.config/zenv/credentials`
-5. **Defaults** -- `api_url` defaults to `http://localhost:8080`, `auth_url` defaults to `http://localhost:3000`
+3. **Environment variables** -- `ZENV_PROJECT`, `ZENV_ENV`
+
+**Server URLs** (`api_url`, `auth_url`)
+
+1. **Environment variables** -- `ZENV_API_URL`, `ZENV_AUTH_URL`
+2. **Global config** -- `~/.config/zenv/config`
+3. **Defaults** -- `api_url` defaults to `http://localhost:8080`, `auth_url` defaults to `http://localhost:3000`
+
+**Credentials** (`token`, `project_key`), resolved once the project is known
+
+1. **Per-project credentials** -- `~/.config/zenv/projects/<project-id>/credentials`
+2. **Legacy global credentials** -- `~/.config/zenv/credentials`
+3. **Environment variables** -- `ZENV_TOKEN`, `ZENV_PROJECT_KEY`
+
+Note the asymmetry: for server URLs, environment variables override the global config file, but for credentials, stored credential files take priority over `ZENV_TOKEN` and `ZENV_PROJECT_KEY`. The environment variables are the fallback for CI machines with no credential files, not an override of a logged-in laptop.
 
 Server URLs (`api_url`, `auth_url`) are **never** read from the repo-local `.zenv` file. A cloned repository must not be able to redirect your credentials to a server it controls, so those fields in `.zenv` are ignored with a warning. Set them once per machine with `zenv config set --global api_url https://...`, or per invocation with `ZENV_API_URL`.
 
@@ -118,4 +132,4 @@ Every config key has a corresponding environment variable:
 | `project` | `ZENV_PROJECT` |
 | `env` | `ZENV_ENV` |
 
-For server URLs, environment variables take priority over the global config file. They are useful in CI environments where you do not want to write config files. `ZENV_ALLOW_INSECURE_HTTP=1` additionally permits plaintext HTTP to non-loopback hosts for trusted LAN deployments.
+For server URLs, environment variables take priority over the global config file. For credentials the order is reversed: per-project and legacy credential files win over `ZENV_TOKEN` and `ZENV_PROJECT_KEY`, which act as the fallback in CI environments where you do not want to write config files. `ZENV_ALLOW_INSECURE_HTTP=1` additionally permits plaintext HTTP to non-loopback hosts for trusted LAN deployments.

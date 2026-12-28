@@ -13,6 +13,7 @@ func TestLoad_Defaults(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 
 	cfg := Load("", "")
 
@@ -27,6 +28,7 @@ func TestLoad_Defaults(t *testing.T) {
 func TestLoad_EnvVarsOverrideDefaults(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 	t.Setenv("ZENV_TOKEN", "ze_dev_testtoken")
 	t.Setenv("ZENV_PROJECT_KEY", "my-project-key")
 	t.Setenv("ZENV_PROJECT", "proj-123")
@@ -45,6 +47,7 @@ func TestLoad_EnvVarsOverrideDefaults(t *testing.T) {
 func TestLoad_PerProjectCredentials(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 	for _, k := range []string{"ZENV_TOKEN", "ZENV_PROJECT_KEY", "ZENV_PROJECT", "ZENV_ENV"} {
 		t.Setenv(k, "")
 	}
@@ -76,6 +79,7 @@ func TestLoad_PerProjectCredentials(t *testing.T) {
 func TestLoad_ProjectCredsBeatGlobal(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 	for _, k := range []string{"ZENV_TOKEN", "ZENV_PROJECT_KEY"} {
 		t.Setenv(k, "")
 	}
@@ -107,6 +111,7 @@ func TestLoad_ProjectCredsBeatGlobal(t *testing.T) {
 func TestSetForProject(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 
 	projectID := "11111111-2222-3333-4444-555555555555"
 	if err := SetForProject(projectID, KeyToken, "ze_saved"); err != nil {
@@ -121,6 +126,7 @@ func TestSetForProject(t *testing.T) {
 func TestSet_RejectsCredentialViaSet(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 
 	if err := Set("token", "ze_bad"); err == nil {
 		t.Fatal("Set(token) should fail — use SetForProject")
@@ -130,6 +136,7 @@ func TestSet_RejectsCredentialViaSet(t *testing.T) {
 func TestSetGlobalSecret(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 
 	if err := SetGlobalSecret("token", "ze_global"); err != nil {
 		t.Fatalf("SetGlobalSecret: %v", err)
@@ -142,6 +149,7 @@ func TestSetGlobalSecret(t *testing.T) {
 func TestListConfiguredProjects(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 
 	_ = SetForProject("aaaaaaaa-bbbb-cccc-dddd-111111111111", KeyToken, "ze_a")
 	_ = SetForProject("aaaaaaaa-bbbb-cccc-dddd-222222222222", KeyToken, "ze_b")
@@ -157,6 +165,7 @@ func TestListConfiguredProjects(t *testing.T) {
 
 func TestSetLocal_WritesToDotZenv(t *testing.T) {
 	tmpDir := t.TempDir()
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 	origDir, _ := os.Getwd()
 	os.Chdir(tmpDir)
 	defer os.Chdir(origDir)
@@ -193,7 +202,7 @@ func setupIsolatedConfig(t *testing.T, dotZenv string) (configHome, workDir stri
 	t.Helper()
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
-	t.Setenv("ZENV_CONFIG_DIR", "")
+	t.Setenv("ZENV_CONFIG_DIR", filepath.Join(tmpDir, "zenv"))
 	for _, k := range []string{"ZENV_API_URL", "ZENV_AUTH_URL", "ZENV_TOKEN", "ZENV_PROJECT_KEY", "ZENV_PROJECT", "ZENV_ENV", "ZENV_ALLOW_INSECURE_HTTP"} {
 		t.Setenv(k, "")
 	}
@@ -274,6 +283,9 @@ func TestValidateURLs(t *testing.T) {
 		{"http lan ip", "http://192.168.1.10:8080", "https://auth.example.com", true},
 		{"non-http scheme", "ftp://api.example.com", "https://auth.example.com", true},
 		{"missing host", "https://", "https://auth.example.com", true},
+		{"hostless with port", "https://:443", "https://auth.example.com", true},
+		{"http uppercase localhost", "http://LOCALHOST:8080", "http://LocalHost:3000", false},
+		{"http uppercase subdomain localhost", "http://Dev.LOCALHOST:8080", "https://auth.example.com", false},
 		{"garbage", "://nope", "https://auth.example.com", true},
 	}
 	for _, tc := range cases {

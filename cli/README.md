@@ -117,7 +117,7 @@ On every command, config is loaded in this order (highest wins):
 2. Legacy `~/.config/zenv/credentials`  
 3. `ZENV_TOKEN` / `ZENV_PROJECT_KEY`
 
-Environment variables always override file values when set.
+Note the asymmetry: environment variables override file values for server URLs, but for credentials the stored files win and `ZENV_TOKEN` / `ZENV_PROJECT_KEY` are the fallback (for CI machines with no credential files).
 
 ### Multi-project / multi-org workflow
 
@@ -349,7 +349,7 @@ zenv -v secrets list
 
 - Credential files are written with mode `0600`.
 - Do not commit `~/.config/zenv/projects/` or legacy `credentials`.
-- `.zenv` should only contain `project` and `env` (and optionally `api_url` / `auth_url` overrides).
+- `.zenv` should only contain `project` and `env`. Server URLs and secrets in `.zenv` are ignored with a warning.
 - Service tokens are hashed server-side; plaintext is shown once at creation.
 - Prefer per-project credential files over `--global` for secrets.
 

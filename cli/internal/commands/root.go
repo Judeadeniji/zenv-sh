@@ -45,9 +45,12 @@ func NewRootCmd() *cobra.Command {
 			slog.Debug("config loaded", "project", cfg.Project, "env", cfg.Env, "api", cfg.APIURL)
 
 			// Refuse to send credentials over plaintext HTTP to non-loopback
-			// hosts. Config commands are exempt so a bad stored URL can
-			// always be fixed with `zenv config set --global`.
-			if !strings.HasPrefix(cmd.CommandPath(), "zenv config") {
+			// hosts. Local-only commands are exempt: config commands so a
+			// bad stored URL can always be fixed with
+			// `zenv config set --global`, and commands that make no server
+			// request at all (projects init, completion) so a bad URL
+			// cannot block work that never touches the network.
+			if !isLocalOnlyCommand(cmd) {
 				if err := cfg.ValidateURLs(); err != nil {
 					return err
 				}
@@ -78,6 +81,21 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(newConfigCmd())
 
 	return root
+}
+
+// isLocalOnlyCommand reports whether cmd makes no server request and so
+// must not be blocked by server URL validation.
+func isLocalOnlyCommand(cmd *cobra.Command) bool {
+	path := cmd.CommandPath()
+	switch {
+	case path == "zenv projects init":
+		return true
+	case strings.HasPrefix(path, "zenv config"):
+		return true
+	case strings.HasPrefix(path, "zenv completion"):
+		return true
+	}
+	return false
 }
 
 func requireConfig() error {
