@@ -18,7 +18,7 @@ zenv config set --global api_url http://localhost:8080
 zenv config set --global auth_url http://localhost:3000
 ```
 
-Defaults: `http://localhost:8080` (API), `http://localhost:3000` (dashboard).
+Defaults: `http://localhost:8080` (API), `http://localhost:3000` (dashboard). Non-loopback URLs must use `https://`; plaintext HTTP to a remote host is refused so credentials are never sent unencrypted. For a trusted LAN self-hosted deployment without TLS, set `ZENV_ALLOW_INSECURE_HTTP=1` explicitly (environment only, never read from `.zenv`).
 
 ---
 
@@ -95,7 +95,7 @@ Three layers work together like git + ssh config:
 | `token`, `project_key` | `~/.config/zenv/projects/<id>/credentials` | **Never** |
 | `project`, `env` | `.zenv` (walked up from cwd) | Usually yes |
 
-**Secrets are never read from `.zenv`.** Putting `token=` or `project_key=` in `.zenv` is ignored for loading (and `zenv config set` rejects writing secrets there).
+**Secrets and server URLs are never read from `.zenv`.** Putting `api_url=` or `auth_url=` in `.zenv` is ignored with a warning (a cloned repo must not redirect your token to an attacker's server). Putting `token=` or `project_key=` in `.zenv` is ignored for loading (and `zenv config set` rejects writing secrets there).
 
 ### Resolution order
 
@@ -109,7 +109,7 @@ On every command, config is loaded in this order (highest wins):
 
 **API URLs**
 
-1. `.zenv` → global `config` → `ZENV_API_URL` / `ZENV_AUTH_URL` → defaults  
+1. `ZENV_API_URL` / `ZENV_AUTH_URL` → global `config` → defaults. **Never `.zenv`**: a repo-local file must not be able to redirect your credentials to another server, so `api_url`/`auth_url` in `.zenv` are ignored with a warning. Set them once per machine with `zenv config set --global api_url https://…`.  
 
 **Token / project key** (only after `project` is known)
 

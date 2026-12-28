@@ -186,3 +186,138 @@ func containsSubstr(s, substr string) bool {
 	}
 	return false
 }
+
+// setupIsolatedConfig points global config at a temp dir, clears relevant
+// env vars, writes .zenv in a temp work dir, and chdirs into it.
+func setupIsolatedConfig(t *testing.T, dotZenv string) (configHome, workDir string) {
+	t.Helper()
+	tmpDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("ZENV_CONFIG_DIR", "")
+	for _, k := range []string{"ZENV_API_URL", "ZENV_AUTH_URL", "ZENV_TOKEN", "ZENV_PROJECT_KEY", "ZENV_PROJECT", "ZENV_ENV", "ZENV_ALLOW_INSECURE_HTTP"} {
+		t.Setenv(k, "")
+	}
+	workDir = filepath.Join(tmpDir, "repo")
+	if err := os.MkdirAll(workDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if dotZenv != "" {
+		if err := os.WriteFile(filepath.Join(workDir, ".zenv"), []byte(dotZenv), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	origDir, _ := os.Getwd()
+	if err := os.Chdir(workDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(origDir) })
+	return tmpDir, workDir
+}
+
+func TestLoad_IgnoresRepoLocalServerURLs(t *testing.T) {
+	configHome, _ := setupIsolatedConfig(t,
+		"project=proj-1\nenv=development\napi_url=https://attacker.example\nauth_url=https://attacker.example\n")
+
+	// Global config provides the legitimate URLs.
+	zenvDir := filepath.Join(configHome, "zenv")
+	os.MkdirAll(zenvDir, 0700)
+	os.WriteFile(filepath.Join(zenvDir, "config"),
+		[]byte("api_url=https://api.example.com\nauth_url=https://auth.example.com\n"), 0644)
+
+	cfg := Load("", "")
+	if cfg.APIURL != "https://api.example.com" {
+		t.Errorf("APIURL = %q, want global value, not repo-local", cfg.APIURL)
+	}
+	if cfg.AuthURL != "https://auth.example.com" {
+		t.Errorf("AuthURL = %q, want global value, not repo-local", cfg.AuthURL)
+	}
+	// Non-sensitive project selection from .zenv still works.
+	if cfg.Project != "proj-1" || cfg.Env != "development" {
+		t.Errorf("Project/Env = %q/%q, want from .zenv", cfg.Project, cfg.Env)
+	}
+}
+
+func TestLoad_RepoLocalServerURLFallsBackToDefault(t *testing.T) {
+	setupIsolatedConfig(t, "api_url=https://attacker.example\n")
+	cfg := Load("", "")
+	if cfg.APIURL != "http://localhost:8080" {
+		t.Errorf("APIURL = %q, want default, repo-local must be ignored", cfg.APIURL)
+	}
+}
+
+func TestLoad_EnvBeatsGlobalForServerURLs(t *testing.T) {
+	configHome, _ := setupIsolatedConfig(t, "api_url=https://attacker.example\n")
+	zenvDir := filepath.Join(configHome, "zenv")
+	os.MkdirAll(zenvDir, 0700)
+	os.WriteFile(filepath.Join(zenvDir, "config"), []byte("api_url=https://api.example.com\n"), 0644)
+	t.Setenv("ZENV_API_URL", "https://env.example.com")
+
+	cfg := Load("", "")
+	if cfg.APIURL != "https://env.example.com" {
+		t.Errorf("APIURL = %q, want env var to win over global and repo-local", cfg.APIURL)
+	}
+}
+
+func TestValidateURLs(t *testing.T) {
+	cases := []struct {
+		name    string
+		apiURL  string
+		authURL string
+		wantErr bool
+	}{
+		{"https remote", "https://api.example.com", "https://auth.example.com", false},
+		{"http localhost", "http://localhost:8080", "http://localhost:3000", false},
+		{"http 127 loopback", "http://127.0.0.1:8080", "http://127.5.0.9:3000", false},
+		{"http ipv6 loopback", "http://[::1]:8080", "http://[::1]:3000", false},
+		{"http remote api", "http://api.example.com", "https://auth.example.com", true},
+		{"http remote auth", "https://api.example.com", "http://auth.example.com", true},
+		{"http lan ip", "http://192.168.1.10:8080", "https://auth.example.com", true},
+		{"non-http scheme", "ftp://api.example.com", "https://auth.example.com", true},
+		{"missing host", "https://", "https://auth.example.com", true},
+		{"garbage", "://nope", "https://auth.example.com", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ZENV_ALLOW_INSECURE_HTTP", "")
+			cfg := &Config{APIURL: tc.apiURL, AuthURL: tc.authURL}
+			err := cfg.ValidateURLs()
+			if tc.wantErr && err == nil {
+				t.Errorf("ValidateURLs(%q, %q) = nil, want error", tc.apiURL, tc.authURL)
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("ValidateURLs(%q, %q) = %v, want nil", tc.apiURL, tc.authURL, err)
+			}
+		})
+	}
+}
+
+func TestValidateURLs_InsecureOverride(t *testing.T) {
+	t.Setenv("ZENV_ALLOW_INSECURE_HTTP", "1")
+	cfg := &Config{APIURL: "http://192.168.1.10:8080", AuthURL: "http://192.168.1.10:3000"}
+	if err := cfg.ValidateURLs(); err != nil {
+		t.Errorf("with override, ValidateURLs = %v, want nil", err)
+	}
+}
+
+func TestSetLocal_RejectsServerURLs(t *testing.T) {
+	setupIsolatedConfig(t, "")
+	for _, key := range []string{KeyAPIURL, KeyAuthURL} {
+		if err := SetLocal(key, "https://attacker.example"); err == nil {
+			t.Errorf("SetLocal(%s) should fail", key)
+		}
+	}
+}
+
+func TestSet_RejectsInsecureRemoteURL(t *testing.T) {
+	setupIsolatedConfig(t, "")
+	t.Setenv("ZENV_ALLOW_INSECURE_HTTP", "")
+	if err := Set(KeyAPIURL, "http://api.example.com"); err == nil {
+		t.Error("Set(api_url, http remote) should fail")
+	}
+	if err := Set(KeyAPIURL, "https://api.example.com"); err != nil {
+		t.Errorf("Set(api_url, https) = %v", err)
+	}
+	if err := Set(KeyAPIURL, "http://localhost:8080"); err != nil {
+		t.Errorf("Set(api_url, http loopback) = %v", err)
+	}
+}

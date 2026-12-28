@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Judeadeniji/zenv-sh/amnesia"
-	"github.com/Judeadeniji/zenv-sh/sdk-go/client"
 	"github.com/Judeadeniji/zenv-sh/cli/internal/config"
+	"github.com/Judeadeniji/zenv-sh/sdk-go/client"
 )
 
 var (
@@ -42,6 +43,15 @@ func NewRootCmd() *cobra.Command {
 
 			cfg = config.Load(flagProject, flagEnv)
 			slog.Debug("config loaded", "project", cfg.Project, "env", cfg.Env, "api", cfg.APIURL)
+
+			// Refuse to send credentials over plaintext HTTP to non-loopback
+			// hosts. Config commands are exempt so a bad stored URL can
+			// always be fixed with `zenv config set --global`.
+			if !strings.HasPrefix(cmd.CommandPath(), "zenv config") {
+				if err := cfg.ValidateURLs(); err != nil {
+					return err
+				}
+			}
 
 			if cfg.Token != "" {
 				api = client.New(cfg.APIURL, cfg.Token)

@@ -27,7 +27,7 @@ jobs:
 
       - name: Verify secrets exist
         run: |
-          zenv config set api_url https://api.zenv.sh
+          zenv config set --global api_url https://api.zenv.sh
           zenv projects init $\{{ vars.ZENV_PROJECT_ID }} --env production
           zenv check DATABASE_URL STRIPE_API_KEY REDIS_URL
 
@@ -48,7 +48,7 @@ deploy:
   stage: deploy
   before_script:
     - go install github.com/Judeadeniji/zenv-sh/cli/cmd/zenv@latest
-    - zenv config set api_url https://api.zenv.sh
+    - zenv config set --global api_url https://api.zenv.sh
     - zenv projects init $ZENV_PROJECT_ID --env production
   script:
     - zenv check DATABASE_URL STRIPE_API_KEY

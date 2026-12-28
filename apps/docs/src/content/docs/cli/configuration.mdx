@@ -8,10 +8,14 @@ description: How the zEnv CLI resolves configuration -- flags, local files, glob
 The CLI resolves each configuration value using the first match from this priority chain (highest wins):
 
 1. **CLI flags** -- `--project`, `--env`
-2. **Local `.zenv` file** -- found by walking up from the current directory
-3. **Global config** -- `~/.config/zenv/config` and `~/.config/zenv/credentials`
-4. **Environment variables** -- `ZENV_API_URL`, `ZENV_AUTH_URL`, `ZENV_TOKEN`, `ZENV_VAULT_KEY`, `ZENV_PROJECT`, `ZENV_ENV`
+2. **Local `.zenv` file** -- found by walking up from the current directory; only `project` and `env` are read from it
+3. **Environment variables** -- `ZENV_API_URL`, `ZENV_AUTH_URL`, `ZENV_TOKEN`, `ZENV_VAULT_KEY`, `ZENV_PROJECT`, `ZENV_ENV`
+4. **Global config** -- `~/.config/zenv/config` and `~/.config/zenv/credentials`
 5. **Defaults** -- `api_url` defaults to `http://localhost:8080`, `auth_url` defaults to `http://localhost:3000`
+
+Server URLs (`api_url`, `auth_url`) are **never** read from the repo-local `.zenv` file. A cloned repository must not be able to redirect your credentials to a server it controls, so those fields in `.zenv` are ignored with a warning. Set them once per machine with `zenv config set --global api_url https://...`, or per invocation with `ZENV_API_URL`.
+
+Non-loopback server URLs must use `https://`. Plaintext HTTP to a remote host is refused so credentials are never sent unencrypted; `http://localhost` remains allowed for local development. For a trusted LAN self-hosted deployment without TLS, set `ZENV_ALLOW_INSECURE_HTTP=1` explicitly (environment only, never read from `.zenv`).
 
 ## Config Commands
 
@@ -80,7 +84,7 @@ zenv projects init <PROJECT_ID> --env development
 
 The CLI walks up from the current working directory looking for `.zenv`, so it works in subdirectories too.
 
-**Commit `.zenv` to version control.** It contains no secrets -- just a project ID and environment name.
+**Commit `.zenv` to version control.** It contains no secrets -- just a project ID and environment name. Do not put `api_url` or `auth_url` in it: server URLs are never read from repo-local config and will be ignored with a warning.
 
 ## Global File Layout
 
@@ -114,4 +118,4 @@ Every config key has a corresponding environment variable:
 | `project` | `ZENV_PROJECT` |
 | `env` | `ZENV_ENV` |
 
-Environment variables take lower priority than config files and flags but higher priority than defaults. They are useful in CI environments where you do not want to write config files.
+For server URLs, environment variables take priority over the global config file. They are useful in CI environments where you do not want to write config files. `ZENV_ALLOW_INSECURE_HTTP=1` additionally permits plaintext HTTP to non-loopback hosts for trusted LAN deployments.
