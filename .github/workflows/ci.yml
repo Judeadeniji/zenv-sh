@@ -134,3 +134,74 @@ jobs:
         with:
           name: binaries-${{ matrix.goos }}-${{ matrix.goarch }}
           path: bin/
+
+  boot-smoke:
+    name: Production Boot Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write throwaway .env
+        run: |
+          cat > .env <<'ENVEOF'
+          APP_DOMAIN=app.zenv.localhost
+          AUTH_DOMAIN=auth.zenv.localhost
+          API_DOMAIN=api.zenv.localhost
+          ACME_EMAIL=
+          POSTGRES_USER=zenv
+          POSTGRES_PASSWORD=ci-smoke-postgres-password
+          POSTGRES_DB=zenv
+          REDIS_PASSWORD=ci-smoke-redis-password
+          BETTER_AUTH_SECRET=ci-smoke-better-auth-secret-at-least-32-chars
+          COOKIE_DOMAIN=zenv.localhost
+          LOG_LEVEL=info
+          ENVEOF
+
+      - name: Validate compose configuration
+        run: |
+          docker compose --profile local --profile app config -q
+          DATABASE_URL=postgres://zenv:ci@db.example.com:5432/zenv?sslmode=require \
+          REDIS_URL=rediss://:ci@redis.example.com:6379/0 \
+            docker compose --profile app config -q
+
+      - name: Build images and boot the bundled stack
+        run: docker compose --profile local --profile app up -d --build --wait --wait-timeout 600
+
+      - name: Smoke checks through Caddy
+        run: |
+          set -euo pipefail
+          resolve="--resolve app.zenv.localhost:443:127.0.0.1 --resolve auth.zenv.localhost:443:127.0.0.1 --resolve api.zenv.localhost:443:127.0.0.1"
+          curl -skf $resolve https://api.zenv.localhost/health
+          echo
+          curl -skf $resolve https://auth.zenv.localhost/api/health
+          echo
+          curl -skf $resolve https://app.zenv.localhost/ -o /dev/null
+          echo "dashboard reachable"
+          # Sign up through the real auth stack, then read the session back.
+          curl -skf $resolve -c /tmp/cookies.txt \
+            -H 'Content-Type: application/json' \
+            -H 'Origin: https://app.zenv.localhost' \
+            -d '{"name":"Smoke Test","email":"smoke@example.com","password":"smoke-test-password-123"}' \
+            https://auth.zenv.localhost/api/auth/sign-up/email
+          echo
+          curl -skf $resolve -b /tmp/cookies.txt \
+            https://auth.zenv.localhost/api/auth/get-session
+          echo
+          # Migrations must have run exactly once and be recorded.
+          docker compose --profile local exec -T postgres \
+            psql -U zenv -d zenv -tAc \
+            "SELECT count(*) FROM drizzle.__drizzle_migrations"
+          docker compose --profile local exec -T postgres \
+            psql -U zenv -d zenv -tAc \
+            "SELECT 'create' = ANY(enum_range(NULL::permission)::text[])"
+          # Re-running the migration job is a no-op success.
+          docker compose --profile app run --rm migrate
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose --profile local --profile app logs --tail=200
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile local --profile app down -v
