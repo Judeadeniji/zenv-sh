@@ -44,6 +44,20 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
+// CORSOriginList returns the configured CORS origins as a list. The same
+// origins are trusted by the CSRF middleware on cookie-session routes, so
+// the dashboard origin must be listed here for the subdomain topology
+// (app./auth./api.) to work.
+func (c *Config) CORSOriginList() []string {
+	var origins []string
+	for _, o := range strings.Split(c.CORSOrigins, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			origins = append(origins, o)
+		}
+	}
+	return origins
+}
+
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

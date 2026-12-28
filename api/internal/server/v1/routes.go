@@ -12,8 +12,11 @@ import (
 	"github.com/Judeadeniji/zenv-sh/api/internal/middleware"
 )
 
-// Routes mounts all /v1 endpoints onto the given router.
-func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *auth_client.Client) {
+// Routes mounts all /v1 endpoints onto the given router. trustedOrigins
+// are the configured CORS origins; the CSRF middleware on cookie-session
+// routes allowlists them so the dashboard subdomain can call the API
+// subdomain in the documented topology.
+func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *auth_client.Client, trustedOrigins []string) {
 	identity := middleware.NewIdentitySession(db, rdb, ac)
 	ta := middleware.NewTokenAuth(db)
 	auth := handler.NewAuthHandler(db, rdb, identity)
@@ -30,7 +33,7 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 	// Identity session routes — verified via session cookie or Bearer token
 	r.Group(func(r chi.Router) {
 		r.Use(identity.RequireSession)
-		r.Use(middleware.CSRF)
+		r.Use(middleware.CSRF(trustedOrigins))
 
 		r.Get("/auth/me", auth.Me)
 		r.Post("/auth/setup-vault", auth.SetupVault)
@@ -59,7 +62,7 @@ func Routes(r chi.Router, db *sql.DB, rdb *redis.Client, al *audit.Writer, ac *a
 	r.Group(func(r chi.Router) {
 		r.Use(identity.RequireSession)
 		r.Use(identity.RequireVaultUnlocked)
-		r.Use(middleware.CSRF)
+		r.Use(middleware.CSRF(trustedOrigins))
 		r.Use(middleware.UsageMetering(rdb))
 
 		r.Get("/projects/{projectID}/usage", usage.View)

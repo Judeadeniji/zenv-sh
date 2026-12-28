@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -41,12 +40,10 @@ func New(db *sql.DB, rdb *redis.Client, cfg *config.Config) (*chi.Mux, *audit.Wr
 	r.Use(chimw.Timeout(30 * time.Second))
 	r.Use(requestLogger)
 
-	// CORS — allow dashboard and auth server origins
-	if cfg.CORSOrigins != "" {
-		origins := strings.Split(cfg.CORSOrigins, ",")
-		for i := range origins {
-			origins[i] = strings.TrimSpace(origins[i])
-		}
+	// CORS — allow dashboard and auth server origins. The same origins
+	// are the CSRF allowlist for cookie-session routes.
+	origins := cfg.CORSOriginList()
+	if len(origins) > 0 {
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins:   origins,
 			AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -62,7 +59,7 @@ func New(db *sql.DB, rdb *redis.Client, cfg *config.Config) (*chi.Mux, *audit.Wr
 	// API versions
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(al.Middleware) // Audit every /v1 request
-		v1.Routes(r, db, rdb, al, auth)
+		v1.Routes(r, db, rdb, al, auth, origins)
 	})
 
 	return r, al
