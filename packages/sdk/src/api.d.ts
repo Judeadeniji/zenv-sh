@@ -1430,6 +1430,65 @@ export interface paths {
 		patch?: never
 		trace?: never
 	}
+	"/onboarding": {
+		parameters: {
+			query?: never
+			header?: never
+			path?: never
+			cookie?: never
+		}
+		get: {
+			parameters: {
+				query?: never
+				header?: never
+				path?: never
+				cookie?: never
+			}
+			requestBody?: never
+			responses: {
+				/** @description Returns the current onboarding step and state for the authenticated user */
+				200: {
+					headers: {
+						[name: string]: unknown
+					}
+					content: {
+						"application/json": components["schemas"]["api_internal_handler.OnboardingStateResponse"]
+					}
+				}
+			}
+		}
+		put?: never
+		post?: never
+		delete?: never
+		options?: never
+		head?: never
+		patch: {
+			parameters: {
+				query?: never
+				header?: never
+				path?: never
+				cookie?: never
+			}
+			/** @description Onboarding state update */
+			requestBody: {
+				content: {
+					"application/json": components["schemas"]["api_internal_handler.OnboardingPatchRequest"]
+				}
+			}
+			responses: {
+				/** @description Updates onboarding state and returns the current canonical state */
+				200: {
+					headers: {
+						[name: string]: unknown
+					}
+					content: {
+						"application/json": components["schemas"]["api_internal_handler.OnboardingStateResponse"]
+					}
+				}
+			}
+		}
+		trace?: never
+	}
 	"/orgs/{orgID}/key-grant": {
 		parameters: {
 			query?: never
@@ -2890,7 +2949,7 @@ export interface paths {
 		}
 		/**
 		 * Get project key grant (SDK)
-		 * @description Returns the **token creator's** wrapped project vault key for the given project. For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.
+		 * @description Returns the **token creator's** wrapped project vault key for the token's own project (other projects are forbidden). For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.
 		 */
 		get: {
 			parameters: {
@@ -3563,7 +3622,7 @@ export interface paths {
 		put?: never
 		/**
 		 * Create service token (SDK)
-		 * @description Issues a new service token on behalf of the **authenticated token's creator** (the `created_by` user from the parent token). Same semantics as dashboard token create: plaintext returned once, stored as a hash. Requires a valid service token with `read_write` when routed through the SDK write group.
+		 * @description Issues a new service token on behalf of the **authenticated token's creator** (the `created_by` user from the parent token). Plaintext returned once, stored as a hash. Requires a `read_write` developer token; the child token is attenuated to the parent's project and environment and cannot outlive the parent.
 		 */
 		post: {
 			parameters: {
@@ -3687,7 +3746,7 @@ export interface paths {
 		}
 		/**
 		 * Get vault material
-		 * @description Returns the token creator's vault crypto material for client-side key derivation.
+		 * @description Returns the token creator's vault crypto material for client-side key derivation. Requires a `read_write` developer token whose creator is still an org member.
 		 */
 		get: {
 			parameters: {
@@ -4870,6 +4929,8 @@ export interface components {
 			grant_scope?: string
 			name?: string
 			organization_id?: string
+			/** @description client-generated UUID for idempotent retries */
+			project_id?: string
 			/** @description base64 — generated client-side */
 			project_salt?: string
 			/** @description base64 — Project DEK wrapped with Project KEK */
@@ -4895,8 +4956,11 @@ export interface components {
 			/** @description optional RFC3339 */
 			expires_at?: string
 			name?: string
-			/** @description read | read_write */
-			permission?: string
+			/**
+			 * @description read | create | update | delete | write | read_write
+			 * @enum {string}
+			 */
+			permission?: "read" | "create" | "update" | "delete" | "write" | "read_write"
 			project_id?: string
 		}
 		"api_internal_handler.CreateTokenResponse": {
@@ -5006,6 +5070,27 @@ export interface components {
 			per_page?: number
 			total?: number
 			total_pages?: number
+		}
+		"api_internal_handler.OnboardingPatchRequest": {
+			import_completed_at?: string
+			import_skipped?: boolean
+			invitation_id?: string
+			org_id?: string
+			pending_project_id?: string
+			project_id?: string
+			project_skipped?: boolean
+		}
+		"api_internal_handler.OnboardingStateResponse": {
+			completed?: boolean
+			import_completed_at?: string
+			import_skipped?: boolean
+			invitation_id?: string
+			org_id?: string
+			pending_project_id?: string
+			project_id?: string
+			project_skipped?: boolean
+			run_id?: string
+			step?: string
 		}
 		"api_internal_handler.OrgKeyGrantMember": {
 			email?: string
@@ -5299,6 +5384,10 @@ export interface components {
 		"github_com_Judeadeniji_zenv-sh_api_internal_store_gen_zenv_public_model.Permission":
 			| "read"
 			| "read_write"
+			| "create"
+			| "update"
+			| "delete"
+			| "write"
 		/** @enum {string} */
 		"github_com_Judeadeniji_zenv-sh_api_internal_store_gen_zenv_public_model.RecoveryStatus":
 			| "pending"

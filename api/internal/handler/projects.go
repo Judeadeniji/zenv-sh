@@ -401,13 +401,39 @@ func (h *ProjectsHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !requireOrgMember(w, r, h.db, orgID) {
+	// Service-token path: a token may only list its own project, and only
+	// under that project's org. Session path: org membership required.
+	var tokenProjectID *uuid.UUID
+	if info := middleware.GetTokenInfo(r.Context()); info != nil {
+		pid, err := uuid.Parse(info.ProjectID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "invalid token context"})
+			return
+		}
+		tokenOrgID, err := projectOrgID(r.Context(), h.db, pid)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+			return
+		}
+		if tokenOrgID != orgID {
+			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token not scoped to this organization"})
+			return
+		}
+		tokenProjectID = &pid
+	} else if !requireOrgMember(w, r, h.db, orgID) {
 		return
 	}
 
 	params := ParseListParams(r)
 
 	condition := table.Projects.OrganizationID.EQ(UUID(orgID))
+	if tokenProjectID != nil {
+		condition = condition.AND(table.Projects.ID.EQ(UUID(*tokenProjectID)))
+	}
 	if params.Search != "" {
 		condition = condition.AND(LOWER(table.Projects.Name).LIKE(String("%" + strings.ToLower(params.Search) + "%")))
 	}
@@ -1176,6 +1202,15 @@ func (h *ProjectsHandler) CreateForToken(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Creating projects is a developer operation: read_write tokens only,
+	// and only inside the org that owns the token's project (checked
+	// below). A scoped CI token must not create projects as its creator.
+	info := middleware.GetTokenInfo(r.Context())
+	if info == nil || !info.CanManageTokens() {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "read_write permission required to create projects"})
+		return
+	}
+
 	var req CreateProjectRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request body"})
@@ -1232,6 +1267,27 @@ func (h *ProjectsHandler) CreateForToken(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	// The new project must live in the same org as the token's project.
+	tokenProjectID, err := uuid.Parse(info.ProjectID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "invalid token context"})
+		return
+	}
+	tokenOrgID, err := projectOrgID(r.Context(), h.db, tokenProjectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return
+		}
+		slog.Error("create project for token: resolve token org", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return
+	}
+	if tokenOrgID != orgID {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token not scoped to this organization"})
+		return
+	}
+
 	isMember, err := isOrgMember(r.Context(), h.db, userID, orgID)
 	if err != nil {
 		slog.Error("create project for token: membership check", "error", err)
@@ -1764,7 +1820,7 @@ func (h *ProjectsHandler) GrantAccess(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Get project key grant (SDK)
-// @Description	Returns the **token creator's** wrapped project vault key for the given project. For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.
+// @Description	Returns the **token creator's** wrapped project vault key for the token's own project (other projects are forbidden). For org-scoped grants also returns the creator's wrapped organization private key when available. Not a generic lookup for arbitrary users.
 // @Tags			sdk
 // @Produce		json
 // @Param			projectID	path	string	true	"Project ID"
@@ -1788,6 +1844,13 @@ func (h *ProjectsHandler) GetKeyGrantForToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// The token may only fetch the key grant for its own project — never
+	// the creator's grants for other projects.
+	if info := middleware.GetTokenInfo(r.Context()); info == nil || info.ProjectID != projectID.String() {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token not scoped to this project"})
+		return
+	}
+
 	orgID, err := h.getProjectOrgID(projectID)
 	if err != nil {
 		if err.Error() == "project not found" {
@@ -1795,6 +1858,18 @@ func (h *ProjectsHandler) GetKeyGrantForToken(w http.ResponseWriter, r *http.Req
 			return
 		}
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project organization"})
+		return
+	}
+
+	// The creator must still be a member of the project's org.
+	member, err := isOrgMember(r.Context(), h.db, userID, orgID)
+	if err != nil {
+		slog.Error("projects.key_grant_for_token: membership check", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify membership"})
+		return
+	}
+	if !member {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token creator is not a member of this organization"})
 		return
 	}
 
@@ -1811,6 +1886,56 @@ func (h *ProjectsHandler) GetKeyGrantForToken(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// authorizeCreatorVaultAccess gates endpoints that expose or verify the
+// token creator's personal vault material (salt, wrapped DEK/private key,
+// auth-key hash). Only a read_write developer token may reach them — the
+// CLI `unlock` flow — and the creator must still be a member of the org
+// that owns the token's project. A leaked read-only/granular CI token must
+// never yield offline PIN/passphrase brute-force material or a verify
+// oracle. Returns the creator's user ID on success.
+func (h *ProjectsHandler) authorizeCreatorVaultAccess(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	userID, err := tokenCreatorID(r)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: err.Error()})
+		return uuid.Nil, false
+	}
+
+	info := middleware.GetTokenInfo(r.Context())
+	if info == nil || !info.CanManageTokens() {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "read_write permission required for vault material"})
+		return uuid.Nil, false
+	}
+
+	projectID, err := uuid.Parse(info.ProjectID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "invalid token context"})
+		return uuid.Nil, false
+	}
+	orgID, err := projectOrgID(r.Context(), h.db, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "project not found"})
+			return uuid.Nil, false
+		}
+		slog.Error("vault access: resolve project org", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to resolve project"})
+		return uuid.Nil, false
+	}
+
+	member, err := isOrgMember(r.Context(), h.db, userID, orgID)
+	if err != nil {
+		slog.Error("vault access: membership check", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to verify membership"})
+		return uuid.Nil, false
+	}
+	if !member {
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "token creator is not a member of this organization"})
+		return uuid.Nil, false
+	}
+
+	return userID, true
+}
+
 // --- SDK Vault Material ---
 
 type VaultMaterialResponse struct {
@@ -1822,7 +1947,7 @@ type VaultMaterialResponse struct {
 }
 
 // @Summary		Get vault material
-// @Description	Returns the token creator's vault crypto material for client-side key derivation.
+// @Description	Returns the token creator's vault crypto material for client-side key derivation. Requires a `read_write` developer token whose creator is still an org member.
 // @Tags			sdk
 // @Produce		json
 // @Success		200	{object}	VaultMaterialResponse
@@ -1830,9 +1955,8 @@ type VaultMaterialResponse struct {
 // @Security		BearerAuth
 // @Router			/sdk/vault [get]
 func (h *ProjectsHandler) GetVaultMaterial(w http.ResponseWriter, r *http.Request) {
-	userID, err := tokenCreatorID(r)
-	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: err.Error()})
+	userID, ok := h.authorizeCreatorVaultAccess(w, r)
+	if !ok {
 		return
 	}
 
@@ -1882,9 +2006,8 @@ type VerifyVaultRequest struct {
 // @Security		BearerAuth
 // @Router			/sdk/vault/verify [post]
 func (h *ProjectsHandler) VerifyVaultKey(w http.ResponseWriter, r *http.Request) {
-	userID, err := tokenCreatorID(r)
-	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: err.Error()})
+	userID, ok := h.authorizeCreatorVaultAccess(w, r)
+	if !ok {
 		return
 	}
 

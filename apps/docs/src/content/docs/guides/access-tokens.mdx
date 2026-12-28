@@ -54,6 +54,13 @@ The token stops working instantly. Any running process using it will fail on its
 
 ## Best practices
 
+- **Developer vs CI tokens** — creating, listing, or revoking tokens and
+  `zenv unlock` require a `read_write` token, attenuated to its own
+  project/environment. Project creation also requires a `read_write`
+  token, but is organization-scoped: the token can create a new project
+  within its own organization. Read-only and granular tokens cannot
+  manage tokens or fetch vault material, so a leaked CI token cannot
+  escalate.
 - **One token per service** — don't share tokens across environments
 - **Set expiration dates** — especially for CI/CD tokens
 - **Rotate regularly** — revoke old tokens and create new ones
