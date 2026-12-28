@@ -155,23 +155,39 @@ work finish, upgrade, verify, then reopen traffic:
 # 1. Stop traffic and writers; datastores stay up so the audit
 #    worker can flush its in-memory batch to Postgres.
 docker compose -p zenv-prod --profile local --profile app stop caddy web api auth
-# 2. Upgrade (migrations and any Redis conversion run here).
+# 2. Upgrade the application services only (migrations and any
+#    Redis conversion run here). Caddy stays stopped, so public
+#    ingress on ports 80/443 remains blocked while you verify;
+#    starting it now would reopen traffic before step 3.
 git pull origin main
-docker compose -p zenv-prod --profile local --profile app up -d --build
-# 3. Verify before reopening traffic: all services healthy, and the
-#    API and auth health endpoints answer through Caddy. A healthy
-#    Redis alone does not prove audit delivery; check the API logs
-#    for "audit: event dropped" errors from the upgrade window.
+docker compose -p zenv-prod --profile local --profile app up -d --build migrate api auth web
+# 3. Verify internally, with ingress still blocked: all services
+#    healthy, health endpoints answer inside their containers, and
+#    no audit events were dropped during the upgrade window. A
+#    healthy Redis alone does not prove audit delivery.
 docker compose -p zenv-prod --profile local --profile app ps
+docker compose -p zenv-prod --profile local --profile app exec api wget -qO- http://localhost:8080/health
+docker compose -p zenv-prod --profile local --profile app exec auth wget -qO- http://localhost:3000/api/health
+docker compose -p zenv-prod --profile local --profile app logs api | grep "audit: event dropped" || echo "no dropped audit events"
+# 4. Only after verification passes, start Caddy last to reopen
+#    public ingress, then confirm the public endpoints answer.
+docker compose -p zenv-prod --profile local --profile app up -d caddy
 ```
 
 External (managed) Postgres and Redis, app profile only. Do not enable
 the `local` profile here: it would start bundled datastores that reject
 the empty bundled-datastore passwords and restart repeatedly.
 
+Use the same ordering as above: stop Caddy with the writers, upgrade
+and verify the application services while ingress is blocked, and
+start Caddy last.
+
 ```bash
+docker compose -p zenv-prod --profile app stop caddy web api auth
 git pull origin main
-docker compose -p zenv-prod --profile app up -d --build
+docker compose -p zenv-prod --profile app up -d --build migrate api auth web
+# Verify internally as in step 3 above, then reopen ingress:
+docker compose -p zenv-prod --profile app up -d caddy
 ```
 
 The `migrate` job applies any new migrations before the API and auth

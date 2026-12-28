@@ -144,18 +144,55 @@ func expiredPartitions(parts []partitionRef, now time.Time, retainMonths int) []
 	return expired
 }
 
-var boundDateRe = regexp.MustCompile(`'(\d{4}-\d{2}-\d{2})`)
+var boundLiteralRe = regexp.MustCompile(`'([^']+)'`)
+
+// boundLayouts are the shapes PostgreSQL renders TIMESTAMPTZ bounds
+// in: a full timestamp with a numeric offset (hour, hour:minute, or
+// hour:minute:second for historical zones), optionally fractional.
+var boundLayouts = []string{
+	"2006-01-02 15:04:05.999999999-07",
+	"2006-01-02 15:04:05.999999999-07:00",
+	"2006-01-02 15:04:05.999999999-07:00:00",
+}
+
+// parseBoundInstant parses one complete partition-bound timestamp,
+// including its offset, into the instant it denotes. A literal
+// without an offset (a bare date, MINVALUE, infinity) is rejected:
+// its instant depends on the session timezone, so it cannot be
+// compared safely against a UTC month boundary.
+func parseBoundInstant(literal string) (time.Time, bool) {
+	for _, layout := range boundLayouts {
+		if t, err := time.Parse(layout, literal); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
 
 // boundMatchesMonth reports whether a pg_get_expr partition bound is
-// exactly [month start, next month start).
+// exactly [month start, next month start) as instants. Comparing
+// complete timestamps, not displayed dates, matters because
+// PostgreSQL renders TIMESTAMPTZ bounds in the session timezone: a
+// UTC-midnight boundary can render on the previous date (for example
+// 2025-10-31 20:00:00-04), and an upper bound extending into the
+// retained month (2025-12-01 12:00:00+00) must not pass as the month
+// boundary. Session-timezone rendering therefore neither skips a
+// valid expired partition nor admits one holding retained records.
 func boundMatchesMonth(bound string, month time.Time) bool {
-	dates := boundDateRe.FindAllStringSubmatch(bound, -1)
-	if len(dates) != 2 {
+	literals := boundLiteralRe.FindAllStringSubmatch(bound, -1)
+	if len(literals) != 2 {
 		return false
 	}
-	start := month.Format("2006-01-02")
-	end := month.AddDate(0, 1, 0).Format("2006-01-02")
-	return dates[0][1] == start && dates[1][1] == end
+	start, ok := parseBoundInstant(literals[0][1])
+	if !ok {
+		return false
+	}
+	end, ok := parseBoundInstant(literals[1][1])
+	if !ok {
+		return false
+	}
+	monthStart := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
+	return start.Equal(monthStart) && end.Equal(monthStart.AddDate(0, 1, 0))
 }
 
 func quoteIdent(ident string) string {
@@ -182,11 +219,13 @@ func (w *Writer) createPartition(ctx context.Context, t time.Time) error {
 	// Table name is interpolated directly because Postgres does not accept
 	// parameterized identifiers in DDL. partitionName() only produces
 	// "audit_logs_YYYY_MM" from a time.Time, so there is no injection surface.
+	// Boundary literals carry an explicit UTC offset so the instants do
+	// not depend on the session timezone of the connection creating them.
 	query := fmt.Sprintf(
 		`CREATE TABLE IF NOT EXISTS public.%s PARTITION OF public.audit_logs FOR VALUES FROM ('%s') TO ('%s')`,
 		name,
-		start.Format("2006-01-02"),
-		end.Format("2006-01-02"),
+		start.Format("2006-01-02 15:04:05+00"),
+		end.Format("2006-01-02 15:04:05+00"),
 	)
 	if _, err := w.db.ExecContext(ctx, query); err != nil {
 		slog.Error("audit: create partition failed", "query", query, "error", err)
@@ -226,6 +265,16 @@ func (w *Writer) dropPartition(ctx context.Context, part partitionRef) error {
 	}
 	defer tx.Rollback()
 
+	// Lock the parent before the child. DROP TABLE takes a lock on
+	// public.audit_logs as well as the child, while a concurrent
+	// audit-list COUNT locks the parent first and then the child;
+	// locking child-then-parent here would deadlock against it and
+	// PostgreSQL would abort one side. ONLY keeps the parent lock
+	// from recursing into every partition; the child is locked
+	// explicitly next, and identity is re-verified under both locks.
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE ONLY public.audit_logs IN ACCESS EXCLUSIVE MODE"); err != nil {
+		return err
+	}
 	qualified := quoteIdent(part.schema) + "." + quoteIdent(part.name)
 	if _, err := tx.ExecContext(ctx, "LOCK TABLE "+qualified+" IN ACCESS EXCLUSIVE MODE"); err != nil {
 		return err

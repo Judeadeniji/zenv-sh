@@ -125,3 +125,110 @@ func TestQuoteIdent(t *testing.T) {
 		t.Errorf("quoteIdent with quote = %s", got)
 	}
 }
+
+func TestBoundMatchesMonth(t *testing.T) {
+	month := time.Date(2025, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name  string
+		bound string
+		want  bool
+	}{
+		{
+			name:  "exact UTC boundaries",
+			bound: "FOR VALUES FROM ('2025-11-01 00:00:00+00') TO ('2025-12-01 00:00:00+00')",
+			want:  true,
+		},
+		{
+			// PostgreSQL renders TIMESTAMPTZ bounds in the session
+			// timezone: UTC midnight in a UTC-4 session displays on
+			// the previous date. The instants are still the month
+			// boundaries, so this must match, not be skipped.
+			name:  "rendered in UTC-4 session timezone",
+			bound: "FOR VALUES FROM ('2025-10-31 20:00:00-04') TO ('2025-11-30 20:00:00-04')",
+			want:  true,
+		},
+		{
+			name:  "rendered in UTC+5:30 session timezone",
+			bound: "FOR VALUES FROM ('2025-11-01 05:30:00+05:30') TO ('2025-12-01 05:30:00+05:30')",
+			want:  true,
+		},
+		{
+			name:  "fractional seconds at exact boundary",
+			bound: "FOR VALUES FROM ('2025-11-01 00:00:00.000000+00') TO ('2025-12-01 00:00:00.000000+00')",
+			want:  true,
+		},
+		{
+			// Date-only comparison passed this: the upper bound
+			// extends twelve hours into the retained month, so
+			// dropping it would delete retained records.
+			name:  "upper bound extends into retained month",
+			bound: "FOR VALUES FROM ('2025-11-01 00:00:00+00') TO ('2025-12-01 12:00:00+00')",
+			want:  false,
+		},
+		{
+			name:  "upper bound one second into retained month",
+			bound: "FOR VALUES FROM ('2025-11-01 00:00:00+00') TO ('2025-12-01 00:00:01+00')",
+			want:  false,
+		},
+		{
+			name:  "lower bound before month start",
+			bound: "FOR VALUES FROM ('2025-10-31 23:00:00+00') TO ('2025-12-01 00:00:00+00')",
+			want:  false,
+		},
+		{
+			name:  "lower bound after month start",
+			bound: "FOR VALUES FROM ('2025-11-01 01:00:00+00') TO ('2025-12-01 00:00:00+00')",
+			want:  false,
+		},
+		{
+			// Displayed dates look like the month boundaries, but
+			// the offsets shift both instants off them.
+			name:  "boundary dates with shifting offsets",
+			bound: "FOR VALUES FROM ('2025-11-01 00:00:00-04') TO ('2025-12-01 00:00:00-04')",
+			want:  false,
+		},
+		{
+			name:  "bare dates without offset are ambiguous",
+			bound: "FOR VALUES FROM ('2025-11-01') TO ('2025-12-01')",
+			want:  false,
+		},
+		{
+			name:  "timestamps without offset are ambiguous",
+			bound: "FOR VALUES FROM ('2025-11-01 00:00:00') TO ('2025-12-01 00:00:00')",
+			want:  false,
+		},
+		{name: "default partition", bound: "DEFAULT", want: false},
+		{name: "empty bound", bound: "", want: false},
+		{
+			name:  "minvalue lower bound",
+			bound: "FOR VALUES FROM (MINVALUE) TO ('2025-12-01 00:00:00+00')",
+			want:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := boundMatchesMonth(tt.bound, month); got != tt.want {
+				t.Errorf("boundMatchesMonth(%q) = %v, want %v", tt.bound, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExpiredPartitionsTimezoneRenderedBound(t *testing.T) {
+	// An expired partition whose bound PostgreSQL renders in a UTC-4
+	// session timezone must still be selected; the old date-only
+	// comparison skipped it on every run.
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	existing := []partitionRef{
+		{schema: "public", name: "audit_logs_2025_11",
+			bound: "FOR VALUES FROM ('2025-10-31 20:00:00-04') TO ('2025-11-30 20:00:00-04')"},
+		{schema: "public", name: "audit_logs_2025_10",
+			bound: "FOR VALUES FROM ('2025-10-01 00:00:00+00') TO ('2025-11-01 12:00:00+00')"},
+	}
+	got := expiredPartitions(existing, now, 12)
+	if len(got) != 1 || got[0].name != "audit_logs_2025_11" {
+		t.Errorf("expiredPartitions = %v, want only audit_logs_2025_11", got)
+	}
+}
